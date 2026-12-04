@@ -9,12 +9,12 @@ HTTP-сервис без внешних зависимостей (только s
   * принимать URL подписки или одиночную vless:// / trojan:// ссылку;
   * разбирать JSON-конфиги панели, base64-списки ссылок и plain-ссылки;
   * строить outbound'ы Xray, пинговать узлы по TCP;
-  * при старте и по кнопке Refresh делать микроподключения через каждый узел
-    и определять фактический exit IP + пинг через туннель;
+  * при старте и по Refresh делать полный прогрев (микроподключения по всем
+    узлам), а в AUTO — только проверку активного узла, и полный прогрев
+    лишь если активный умер;
   * не считать узел рабочим, пока микроподключение не прошло;
   * применять выбранный узел в <config_dir>/04_outbounds.json и делать `xkeen -restart`;
   * включать/выключать прокси;
-  * работать в авто-режиме (самый быстрый не-российский узел);
   * адаптировать конфиг под установленную версию Xray.
 
 Слои
@@ -121,7 +121,7 @@ VERSION_RE: Final[re.Pattern[str]] = re.compile(r"Xray\s+(\d+)\.(\d+)\.(\d+)")
 # ================================================================== DOMAIN
 class ApiError(Exception):
     """
-    Ошибка, которую можно безопасно показать клиенту.
+    Ошибку, которую можно безопасно показать клиенту.
 
     transport ловит её и отдаёт {"error": message} со статусом status.
     """
@@ -1212,7 +1212,7 @@ class ProviderService:
         self._assign_pings(nodes)
         settings.nodes = nodes
         self._store.save(settings)
-        # Микроподключения — только здесь (кнопка Refresh) и при старте.
+        # Микроподключения — при старте, по Refresh и при смерти активного в AUTO.
         threading.Thread(target=self.warm_up, daemon=True).start()
         return {"ok": True, "count": len(nodes),
                 "incompatible": sum(1 for node in nodes if node.problem)}
@@ -1259,8 +1259,9 @@ class ProviderService:
 
     def warm_up(self) -> None:
         """
-        Микроподключения через каждый узел: exit IP + пинг через туннель.
-        Запускается при старте сервиса и по кнопке Refresh, идёт в фоне.
+        Полный прогрев: микроподключение через каждый узел.
+        Запускается при старте сервиса, по кнопке Refresh
+        и в AUTO только когда активный узел умер.
         """
         if not self._warm_lock.acquire(blocking=False):
             return  # уже идёт
@@ -1355,29 +1356,58 @@ class ProviderService:
         return {"ok": True}
 
     # ------------------------- авто-режим -------------------------
-    def auto_tick(self) -> None:
-        """Один шаг: лучший по пингу через туннель -> применение при смене."""
-        settings = self._store.load()
-        if not (settings.auto and settings.enabled and settings.nodes and settings.config_dir):
-            return
-        # Рабочим считается только узел с успешным микроподключением.
+    def _switch_to_best(self, settings: Settings) -> None:
+        """Выбирает лучший живой узел и применяет, если он не активный."""
         candidates = [node for node in settings.nodes
                       if node.exit_ms is not None and not node.problem
                       and "Россия" not in node.name] \
                      or [node for node in settings.nodes
                          if node.exit_ms is not None and not node.problem]
         candidates.sort(key=lambda node: node.exit_ms or 0)
-        if candidates and candidates[0].key != settings.active:
-            outbound, problem = self._compat.adapt(candidates[0].outbound)
-            if problem:
-                LOG.warning("авто-переключение пропущено: %s", problem)
-            else:
-                try:
-                    self._engine.apply(Path(settings.config_dir), outbound)
-                    settings.active = candidates[0].key
-                except (ApiError, OSError) as exc:
-                    LOG.warning("авто-переключение не удалось: %s", exc)
+        if not candidates:
+            LOG.warning("авто: нет живых узлов")
+            self._store.save(settings)
+            return
+        best = candidates[0]
+        if best.key == settings.active:
+            self._store.save(settings)
+            return
+        outbound, problem = self._compat.adapt(best.outbound)
+        if problem:
+            LOG.warning("авто-переключение пропущено: %s", problem)
+        else:
+            try:
+                self._engine.apply(Path(settings.config_dir), outbound)
+                settings.active = best.key
+                LOG.info("авто-переключение: %s (%sms)", best.name, best.exit_ms)
+            except (ApiError, OSError) as exc:
+                LOG.warning("авто-переключение не удалось: %s", exc)
         self._store.save(settings)
+
+    def auto_tick(self) -> None:
+        """
+        Один шаг авто-режима:
+          1) проверяем микроподключением ТОЛЬКО активный узел;
+          2) жив — ничего не делаем (полного прогрева нет);
+          3) мёртв — полный warm_up всех узлов и переключение на лучший живой.
+        """
+        settings = self._store.load()
+        if not (settings.auto and settings.enabled and settings.nodes and settings.config_dir):
+            return
+        active = next((node for node in settings.nodes if node.key == settings.active), None)
+        if active is None:
+            # Активного нет — прогреваем и выбираем лучший.
+            self.warm_up()
+            self._switch_to_best(self._store.load())
+            return
+        # Быстрая проверка текущего подключения.
+        self._refresh_exit_ip(active)
+        self._store.save(settings)
+        if active.exit_ms is not None:
+            return  # жив — полный прогрев не нужен
+        LOG.warning("активный узел %s мёртв — полный прогрев", active.name)
+        self.warm_up()
+        self._switch_to_best(self._store.load())
 
     def auto_delay(self) -> int:
         """Пауза до следующего тика."""
