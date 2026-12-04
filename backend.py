@@ -12,7 +12,8 @@ HTTP-сервис без внешних зависимостей (только s
   * при старте и по Refresh делать полный прогрев (микроподключения по всем
     узлам), а в AUTO — только проверку активного узла, и полный прогрев
     лишь если активный умер;
-  * не считать узел рабочим, пока микроподключение не прошло;
+  * определять реально применённый узел по 04_outbounds.json, а не по
+    сохранённому полю active;
   * применять выбранный узел в <config_dir>/04_outbounds.json и делать `xkeen -restart`;
   * включать/выключать прокси;
   * адаптировать конфиг под установленную версию Xray.
@@ -213,7 +214,7 @@ class Settings:
     config_dir    — каталог конфигов Xray (спрашивается один раз).
     source        — URL подписки или vless-ссылка.
     nodes         — разобранные узлы.
-    active        — key активного узла.
+    active        — key активного узла (кэш; истина — 04_outbounds.json).
     auto/interval — авто-режим и его период.
     enabled       — включён ли прокси.
     username/...  — учётные данные панели (пароль хранится хешем).
@@ -1127,6 +1128,35 @@ class ProviderService:
                 and verify_password(password, settings.password_salt, settings.password_hash))
 
     # ------------------------- чтение -------------------------
+    def _actual_active(self, settings: Settings) -> str:
+        """Реально применённый узел — по 04_outbounds.json, а не по config.json."""
+        if not settings.config_dir:
+            return settings.active
+        path = Path(settings.config_dir) / "04_outbounds.json"
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return settings.active
+        outbounds = data.get("outbounds") if isinstance(data, Mapping) else None
+        if not isinstance(outbounds, list):
+            return settings.active
+        proxy = next((item for item in outbounds
+                      if isinstance(item, Mapping) and item.get("tag") == PROXY_TAG), None)
+        if not isinstance(proxy, Mapping):
+            return settings.active
+        endpoint = OutboundParser._endpoint(proxy.get("settings") or {})
+        if endpoint is None:
+            return settings.active
+        host, port = endpoint
+        for node in settings.nodes:
+            if node.host == host and node.port == port:
+                return node.key
+        # Домен мог быть заменён IP (или наоборот) — сверяем по ip/exit_ip.
+        for node in settings.nodes:
+            if node.port == port and host in (node.ip, node.exit_ip):
+                return node.key
+        return settings.active
+
     def state(self) -> Json:
         """Состояние для UI. Узлы без outbound — меньше трафик."""
         settings = self._store.load()
@@ -1135,7 +1165,7 @@ class ProviderService:
             "config_dir": settings.config_dir,
             "source": settings.source,
             "nodes": [node.to_public() for node in settings.nodes],
-            "active": settings.active,
+            "active": self._actual_active(settings),
             "auto": settings.auto,
             "interval": settings.interval,
             "enabled": settings.enabled,
@@ -1335,7 +1365,8 @@ class ProviderService:
     def enable(self) -> Json:
         """Включить прокси: применить активный узел или стартовать xkeen."""
         settings = self._store.load()
-        active = next((node for node in settings.nodes if node.key == settings.active), None)
+        current = self._actual_active(settings)
+        active = next((node for node in settings.nodes if node.key == current), None)
         if active is not None and settings.config_dir:
             outbound, problem = self._compat.adapt(active.outbound)
             if problem:
@@ -1369,7 +1400,7 @@ class ProviderService:
             self._store.save(settings)
             return
         best = candidates[0]
-        if best.key == settings.active:
+        if best.key == self._actual_active(settings):
             self._store.save(settings)
             return
         outbound, problem = self._compat.adapt(best.outbound)
@@ -1394,7 +1425,8 @@ class ProviderService:
         settings = self._store.load()
         if not (settings.auto and settings.enabled and settings.nodes and settings.config_dir):
             return
-        active = next((node for node in settings.nodes if node.key == settings.active), None)
+        current = self._actual_active(settings)
+        active = next((node for node in settings.nodes if node.key == current), None)
         if active is None:
             # Активного нет — прогреваем и выбираем лучший.
             self.warm_up()
