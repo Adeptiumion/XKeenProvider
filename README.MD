@@ -21,3 +21,9 @@
 ```sh
 sh /opt/etc/xkeen-provider/auto.sh
 ```
+
+## Перезапуск
+
+```bash
+sh /opt/etc/xkeen-provider/auto.sh restart
+```

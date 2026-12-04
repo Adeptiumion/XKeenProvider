@@ -9,6 +9,9 @@ HTTP-сервис без внешних зависимостей (только s
   * принимать URL подписки или одиночную vless:// / trojan:// ссылку;
   * разбирать JSON-конфиги панели, base64-списки ссылок и plain-ссылки;
   * строить outbound'ы Xray, пинговать узлы по TCP;
+  * при старте и по кнопке Refresh делать микроподключения через каждый узел
+    и определять фактический exit IP + пинг через туннель;
+  * не считать узел рабочим, пока микроподключение не прошло;
   * применять выбранный узел в <config_dir>/04_outbounds.json и делать `xkeen -restart`;
   * включать/выключать прокси;
   * работать в авто-режиме (самый быстрый не-российский узел);
@@ -18,7 +21,7 @@ HTTP-сервис без внешних зависимостей (только s
 ----
 domain    — Settings, Node, ApiError.
 adapters  — JsonConfigStore, HttpFetcher, SubscriptionParser, TcpPinger,
-            XkeenEngine, StaticFile, VersionDetector, OutboundCompat.
+            ExitIpProbe, XkeenEngine, StaticFile, VersionDetector, OutboundCompat.
 service   — ProviderService (сценарии использования).
 transport — ApiRequestHandler + build_handler (HTTP/JSON).
 
@@ -31,6 +34,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import ipaddress
 import json
 import logging
 import os
@@ -70,6 +74,7 @@ PING_TIMEOUT: Final[float] = 2.0            # таймаут одного кон
 PING_WORKERS: Final[int] = 16               # параллельных пингов
 HTTP_TIMEOUT: Final[float] = 30.0           # таймаут загрузки подписки
 XKEEN_TIMEOUT: Final[int] = 90              # таймаут вызова xkeen
+EXITIP_TIMEOUT: Final[float] = 10.0         # таймаут проверки выходного IP
 AUTH_DELAY: Final[float] = 0.3              # задержка при неудачной авторизации
 VERSION_TTL: Final[float] = 60.0            # кэш определения версии Xray, сек
 LOG_TAIL_LINES: Final[int] = 15             # строк лога в диагностике
@@ -134,16 +139,24 @@ class Node:
 
     name     — имя для UI (уже без emoji-флага).
     country  — ISO-код страны, извлечённый из флага (FI, DE, RU...).
-    host/port— адрес для пинга и outbound'а.
+    host/port— входной адрес для пинга и outbound'а.
+    ip       — фактический адрес из getpeername() после TCP-подключения.
+    exit_ip  — выходной IP, полученный микроподключением через узел.
+    exit_ms  — пинг через туннель (время запроса при проверке exit_ip).
+    checked  — микроподключение уже выполнялось.
     outbound — канонический (современный) outbound; адаптируется при применении.
     problem  — непустая строка, если узел несовместим с установленным ядром.
-    ping     — последний результат пинга в мс или None.
+    ping     — последний TCP-пинг в мс или None (справочно).
     """
 
     name: str
     host: str
     port: int
     outbound: Json
+    ip: str = ""
+    exit_ip: str = ""
+    exit_ms: int | None = None
+    checked: bool = False
     country: str = ""
     problem: str = ""
     ping: int | None = None
@@ -162,6 +175,8 @@ class Node:
     def to_public(self) -> Json:
         """Представление для API — без тяжёлого outbound'а."""
         return {"name": self.name, "host": self.host, "port": self.port,
+                "ip": self.ip, "exit_ip": self.exit_ip, "exit_ms": self.exit_ms,
+                "checked": self.checked,
                 "country": self.country, "problem": self.problem,
                 "key": self.key, "ping": self.ping}
 
@@ -174,11 +189,16 @@ class Node:
         """Устойчивое восстановление узла из config.json."""
         outbound = raw.get("outbound")
         ping = raw.get("ping")
+        exit_ms = raw.get("exit_ms")
         return cls(
             name=str(raw.get("name") or ""),
             host=str(raw.get("host") or ""),
             port=_as_int(raw.get("port"), 443),
             outbound=dict(outbound) if isinstance(outbound, Mapping) else {},
+            ip=str(raw.get("ip") or ""),
+            exit_ip=str(raw.get("exit_ip") or ""),
+            exit_ms=exit_ms if isinstance(exit_ms, int) else None,
+            checked=bool(raw.get("checked")),
             country=str(raw.get("country") or ""),
             problem=str(raw.get("problem") or ""),
             ping=ping if isinstance(ping, int) else None,
@@ -428,6 +448,59 @@ def _atomic_write(path: Path, payload: str) -> None:
 def _is_http_url(value: str) -> bool:
     """Определяет, URL это или ссылка-конфиг."""
     return value.startswith(("http://", "https://"))
+
+
+def _is_ip(value: str) -> bool:
+    """True, если строка — IPv4/IPv6-литерал."""
+    try:
+        ipaddress.ip_address(value)
+        return True
+    except ValueError:
+        return False
+
+
+def _server_name(outbound: Mapping[str, Any]) -> str:
+    """Достаёт домен из TLS/Reality serverName, если это не IP."""
+    stream = outbound.get("streamSettings")
+    if not isinstance(stream, Mapping):
+        return ""
+    for key in ("realitySettings", "tlsSettings"):
+        section = stream.get(key)
+        if not isinstance(section, Mapping):
+            continue
+        name = section.get("serverName") or section.get("host")
+        if isinstance(name, str) and name and not _is_ip(name):
+            return name
+    return ""
+
+
+def _dial_host(node: Node) -> str:
+    """
+    Чем реально подключаться для TCP-пинга.
+
+    Если в host сохранён IP (JSON-профиль панели), а serverName — домен,
+    который сейчас резолвится в этот же IP, подключаемся по домену:
+    так проба и адрес отражают текущее состояние DNS/сервера,
+    а не старый снимок.
+    """
+    if not _is_ip(node.host):
+        return node.host
+    name = _server_name(node.outbound)
+    if not name:
+        return node.host
+    try:
+        resolved = {info[4][0] for info in socket.getaddrinfo(name, None)}
+    except OSError:
+        return node.host
+    return name if node.host in resolved else node.host
+
+
+def _find_xray() -> str:
+    """Ищет бинарь Xray в PATH и стандартных путях Entware."""
+    for candidate in (shutil.which("xray"), "/opt/sbin/xray", "/opt/bin/xray"):
+        if candidate and Path(candidate).exists():
+            return str(candidate)
+    return "/opt/sbin/xray"
 
 
 def _tail(path: Path, lines: int = LOG_TAIL_LINES) -> str:
@@ -770,12 +843,12 @@ class SubscriptionParser:
 class Pinger(Protocol):
     """Интерфейс пингера."""
 
-    def ping(self, node: Node) -> int | None: ...
-    def ping_many(self, nodes: Sequence[Node]) -> list[int | None]: ...
+    def probe(self, node: Node) -> tuple[str, int | None]: ...
+    def probe_many(self, nodes: Sequence[Node]) -> list[tuple[str, int | None]]: ...
 
 
 class TcpPinger:
-    """TCP-пинг: замер TCP-handshake, минимум из N попыток."""
+    """TCP-проба: замер TCP-handshake и фактический адрес из getpeername()."""
 
     def __init__(self, attempts: int = PING_ATTEMPTS, timeout: float = PING_TIMEOUT,
                  workers: int = PING_WORKERS) -> None:
@@ -783,26 +856,153 @@ class TcpPinger:
         self._timeout = timeout
         self._workers = workers
 
-    def ping(self, node: Node) -> int | None:
+    def probe(self, node: Node) -> tuple[str, int | None]:
+        """Пробует TCP-соединение: (фактический IP, лучший RTT в мс)."""
         best: float | None = None
+        actual = ""
+        target = _dial_host(node)
         for _ in range(self._attempts):
             started = time.perf_counter()
             try:
                 # Соединение сразу закрываем: нужен только RTT.
-                with socket.create_connection((node.host, node.port), timeout=self._timeout):
-                    pass
+                with socket.create_connection((target, node.port), timeout=self._timeout) as sock:
+                    # Адрес, на который реально установилось соединение:
+                    # DNS уже разрешён, round-robin/CDN учтены.
+                    actual = str(sock.getpeername()[0])
             except OSError:
                 continue
             elapsed = (time.perf_counter() - started) * 1000
             best = elapsed if best is None else min(best, elapsed)
-        return None if best is None else int(round(best))
+        return actual, (None if best is None else int(round(best)))
 
-    def ping_many(self, nodes: Sequence[Node]) -> list[int | None]:
+    def probe_many(self, nodes: Sequence[Node]) -> list[tuple[str, int | None]]:
         """Параллельный пинг с ограничением числа потоков."""
         if not nodes:
             return []
         with ThreadPoolExecutor(max_workers=min(self._workers, len(nodes))) as pool:
-            return list(pool.map(self.ping, nodes))
+            return list(pool.map(self.probe, nodes))
+
+
+class ExitIpProbe:
+    """
+    Проверка узла реальным микроподключением.
+
+    Поднимает временный Xray с SOCKS-инбаундом, делает один HTTPS-запрос
+    к api.ipify.org через SOCKS5 и убивает процесс. Основной xkeen
+    и 04_outbounds.json не трогаются, активный узел не переключается.
+    Возвращает (exit_ip, время запроса в мс) — время и есть пинг через туннель.
+    Если ("", None) — узел трафик не пропускает.
+    """
+
+    _TARGET: Final[str] = "api.ipify.org"
+
+    def __init__(self, binary: str | None = None, timeout: float = EXITIP_TIMEOUT) -> None:
+        self._binary = str(binary or _find_xray())
+        self._timeout = timeout
+        self._lock = threading.Lock()   # на роутере пробы гоняем по одной
+
+    def check(self, outbound: Json) -> tuple[str, int | None]:
+        """Возвращает (exit_ip, время запроса в мс) или ("", None)."""
+        with self._lock:
+            port = self._free_port()
+            config_path = Path(f"/tmp/xkprovider-exitip-{os.getpid()}-{port}.json")
+            payload = {
+                "log": {"loglevel": "error"},
+                "inbounds": [{
+                    "tag": "socks-in",
+                    "listen": "127.0.0.1",
+                    "port": port,
+                    "protocol": "socks",
+                    "settings": {"auth": "noauth", "udp": False},
+                }],
+                "outbounds": [outbound],
+            }
+            process: subprocess.Popen[bytes] | None = None
+            try:
+                config_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+                process = subprocess.Popen(
+                    [self._binary, "run", "-c", str(config_path)],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=PROCESS_ENV)
+                if not self._wait_port(port):
+                    return "", None
+                started = time.perf_counter()
+                ip = self._fetch_exit_ip(port)
+                elapsed = (time.perf_counter() - started) * 1000
+                return ip, (int(round(elapsed)) if ip else None)
+            except (OSError, ValueError, subprocess.SubprocessError) as exc:
+                LOG.warning("exit ip: %s", exc)
+                return "", None
+            finally:
+                if process is not None:
+                    process.terminate()
+                    try:
+                        process.wait(timeout=3)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                try:
+                    config_path.unlink()
+                except OSError:
+                    pass
+
+    @staticmethod
+    def _free_port() -> int:
+        """Свободный локальный порт для временного SOCKS-инбаунда."""
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.bind(("127.0.0.1", 0))
+            return int(sock.getsockname()[1])
+
+    def _wait_port(self, port: int) -> bool:
+        """Ждёт, пока временный Xray начнёт слушать SOCKS-порт."""
+        deadline = time.monotonic() + 3.0
+        while time.monotonic() < deadline:
+            try:
+                with socket.create_connection(("127.0.0.1", port), timeout=0.3):
+                    return True
+            except OSError:
+                time.sleep(0.1)
+        return False
+
+    def _fetch_exit_ip(self, port: int) -> str:
+        """SOCKS5 CONNECT + TLS + GET / к api.ipify.org."""
+        host = self._TARGET
+        with socket.create_connection(("127.0.0.1", port), timeout=self._timeout) as raw:
+            raw.settimeout(self._timeout)
+            # Приветствие SOCKS5 без авторизации.
+            raw.sendall(b"\x05\x01\x00")
+            if raw.recv(2) != b"\x05\x00":
+                return ""
+            # CONNECT по доменному имени (ATYP=3).
+            request = (b"\x05\x01\x00\x03" + bytes([len(host)]) +
+                       host.encode("ascii") + (443).to_bytes(2, "big"))
+            raw.sendall(request)
+            head = raw.recv(4)
+            if len(head) < 4 or head[1] != 0:
+                return ""
+            atyp = head[3]
+            if atyp == 1:
+                raw.recv(4)
+            elif atyp == 3:
+                raw.recv(raw.recv(1)[0])
+            elif atyp == 4:
+                raw.recv(16)
+            raw.recv(2)   # BND.PORT
+            # TLS поверх готового туннеля; CA на роутере может отсутствовать.
+            context = ssl.create_default_context()
+            context.check_hostname = False
+            context.verify_mode = ssl.CERT_NONE
+            with context.wrap_socket(raw, server_hostname=host) as tls:
+                tls.sendall(b"GET / HTTP/1.1\r\nHost: " + host.encode("ascii") +
+                            b"\r\nConnection: close\r\n\r\n")
+                chunks: list[bytes] = []
+                while True:
+                    chunk = tls.recv(4096)
+                    if not chunk:
+                        break
+                    chunks.append(chunk)
+        text = b"".join(chunks).decode("utf-8", "ignore")
+        body = text.split("\r\n\r\n", 1)[-1].strip()
+        match = re.search(r"\b(\d{1,3}(?:\.\d{1,3}){3})\b", body)
+        return match.group(1) if match else ""
 
 
 class ProxyEngine(Protocol):
@@ -884,7 +1084,7 @@ class ProviderService:
 
     def __init__(self, store: ConfigStore, fetcher: TextFetcher, parser: SubscriptionParser,
                  pinger: Pinger, engine: ProxyEngine, frontend: StaticFile,
-                 compat: OutboundCompat) -> None:
+                 compat: OutboundCompat, exit_probe: ExitIpProbe) -> None:
         # Зависимости внедряются снаружи (DI).
         self._store = store
         self._fetcher = fetcher
@@ -893,6 +1093,8 @@ class ProviderService:
         self._engine = engine
         self._frontend = frontend
         self._compat = compat
+        self._exit_probe = exit_probe
+        self._warm_lock = threading.Lock()
 
     # ------------------------- авторизация -------------------------
     def auth_status(self) -> Json:
@@ -986,8 +1188,9 @@ class ProviderService:
         nodes = self._prepare(self._parser.parse(text))
         if not nodes:
             raise ApiError("Не удалось разобрать источник")
-        self._assign_pings(nodes)
         settings = self._store.load()
+        self._carry_over(settings.nodes, nodes)
+        self._assign_pings(nodes)
         settings.source = source
         settings.nodes = nodes
         settings.active = ""
@@ -996,7 +1199,7 @@ class ProviderService:
                 "incompatible": sum(1 for node in nodes if node.problem)}
 
     def refresh(self) -> Json:
-        """Перечитывает сохранённый источник."""
+        """Перечитывает источник и запускает микроподключения в фоне."""
         settings = self._store.load()
         if not settings.source:
             raise ApiError("Источник не задан")
@@ -1005,9 +1208,12 @@ class ProviderService:
         nodes = self._prepare(self._parser.parse(text))
         if not nodes:
             raise ApiError("Ничего не разобралось")
+        self._carry_over(settings.nodes, nodes)
         self._assign_pings(nodes)
         settings.nodes = nodes
         self._store.save(settings)
+        # Микроподключения — только здесь (кнопка Refresh) и при старте.
+        threading.Thread(target=self.warm_up, daemon=True).start()
         return {"ok": True, "count": len(nodes),
                 "incompatible": sum(1 for node in nodes if node.problem)}
 
@@ -1019,16 +1225,85 @@ class ProviderService:
         return list(nodes)
 
     def ping(self) -> Json:
-        """Перепинговать текущий список."""
+        """TCP-пинг списка. Микроподключений не делает."""
         settings = self._store.load()
         self._assign_pings(settings.nodes)
         self._store.save(settings)
         return {"ok": True}
 
     def _assign_pings(self, nodes: Sequence[Node]) -> None:
-        """Раскладывает результаты параллельного пинга."""
-        for node, ping in zip(nodes, self._pinger.ping_many(nodes)):
+        """Раскладывает результаты TCP-проб: фактический адрес + пинг."""
+        for node, (ip, ping) in zip(nodes, self._pinger.probe_many(nodes)):
+            node.ip = ip
             node.ping = ping
+
+    def _refresh_exit_ip(self, node: Node) -> bool:
+        """Проверка узла реальным микроподключением. True = трафик идёт."""
+        outbound, problem = self._compat.adapt(node.outbound)
+        node.checked = True
+        if problem:
+            node.exit_ip = ""
+            node.exit_ms = None
+            LOG.warning("exit ip %s: несовместим (%s)", node.name, problem)
+            return False
+        ip, elapsed = self._exit_probe.check(outbound)
+        if not ip:
+            node.exit_ip = ""
+            node.exit_ms = None
+            LOG.warning("exit ip %s: не получен — узел не работает", node.name)
+            return False
+        node.exit_ip = ip
+        node.exit_ms = elapsed
+        LOG.info("exit ip %s: %s (%sms)", node.name, ip, elapsed)
+        return True
+
+    def warm_up(self) -> None:
+        """
+        Микроподключения через каждый узел: exit IP + пинг через туннель.
+        Запускается при старте сервиса и по кнопке Refresh, идёт в фоне.
+        """
+        if not self._warm_lock.acquire(blocking=False):
+            return  # уже идёт
+        try:
+            settings = self._store.load()
+            if not settings.nodes:
+                return
+            LOG.info("warm-up: %d узлов", len(settings.nodes))
+            for node in settings.nodes:
+                self._refresh_exit_ip(node)
+                self._store.save(settings)   # инкрементально, чтобы UI видел прогресс
+        finally:
+            self._warm_lock.release()
+
+    def _carry_over(self, old: Sequence[Node], new: Sequence[Node]) -> None:
+        """Переносит известные exit IP/пинг/checked на новые узлы."""
+        cache = {node.name: (node.exit_ip, node.exit_ms, node.checked)
+                 for node in old if node.checked}
+        for node in new:
+            known = cache.get(node.name)
+            if known:
+                node.exit_ip, node.exit_ms, node.checked = known
+
+    def check_exit_ip(self, index: int) -> Json:
+        """Выходной IP узла: короткое подключение через него (по кнопке)."""
+        settings = self._store.load()
+        if not 0 <= index < len(settings.nodes):
+            raise ApiError("Нет такого узла")
+        node = settings.nodes[index]
+        outbound, problem = self._compat.adapt(node.outbound)
+        if problem:
+            raise ApiError(problem, 422)
+        node.checked = True
+        ip, elapsed = self._exit_probe.check(outbound)
+        if not ip:
+            node.exit_ip = ""
+            node.exit_ms = None
+            self._store.save(settings)
+            raise ApiError("Узел не отвечает: микроподключение не удалось", 502)
+        node.exit_ip = ip
+        node.exit_ms = elapsed
+        self._store.save(settings)
+        return {"ok": True, "ip": ip, "ms": elapsed}
 
     # ------------------------- применение -------------------------
     def apply(self, index: int) -> Json:
@@ -1081,17 +1356,17 @@ class ProviderService:
 
     # ------------------------- авто-режим -------------------------
     def auto_tick(self) -> None:
-        """Один шаг: пинг -> лучший не-российский -> применение при смене."""
+        """Один шаг: лучший по пингу через туннель -> применение при смене."""
         settings = self._store.load()
         if not (settings.auto and settings.enabled and settings.nodes and settings.config_dir):
             return
-        self._assign_pings(settings.nodes)
+        # Рабочим считается только узел с успешным микроподключением.
         candidates = [node for node in settings.nodes
-                      if node.ping is not None and not node.problem
+                      if node.exit_ms is not None and not node.problem
                       and "Россия" not in node.name] \
                      or [node for node in settings.nodes
-                         if node.ping is not None and not node.problem]
-        candidates.sort(key=lambda node: node.ping or 0)
+                         if node.exit_ms is not None and not node.problem]
+        candidates.sort(key=lambda node: node.exit_ms or 0)
         if candidates and candidates[0].key != settings.active:
             outbound, problem = self._compat.adapt(candidates[0].outbound)
             if problem:
@@ -1110,7 +1385,11 @@ class ProviderService:
 
 
 def auto_worker(service: ProviderService) -> None:
-    """Фоновый цикл авто-подбора; не должен падать никогда."""
+    """Фон: warm-up при старте, затем цикл авто-подбора."""
+    try:
+        service.warm_up()
+    except Exception:                           # noqa: BLE001
+        LOG.exception("ошибка warm-up")
     while True:
         try:
             service.auto_tick()
@@ -1234,6 +1513,7 @@ def build_handler(service: ProviderService) -> type[ApiRequestHandler]:
         "source": lambda data: service.load_source(str(data.get("value") or "")),
         "refresh": lambda _: service.refresh(),
         "ping": lambda _: service.ping(),
+        "exitip": lambda data: service.check_exit_ip(_as_index(data.get("index"))),
         "apply": lambda data: service.apply(_as_index(data.get("index"))),
         "auto": lambda data: service.set_auto(bool(data.get("enabled")),
                                               _as_int(data.get("interval"), DEFAULT_INTERVAL)),
@@ -1263,11 +1543,12 @@ def build_service() -> ProviderService:
         engine=XkeenEngine(),
         frontend=StaticFile(FRONTEND_PATH),
         compat=OutboundCompat(detector),
+        exit_probe=ExitIpProbe(),
     )
 
 
 def main() -> int:
-    """Точка входа: логи, фоновый авто-подбор, HTTP-сервер."""
+    """Точка входа: логи, фоновый warm-up + авто-подбор, HTTP-сервер."""
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)-7s %(name)s: %(message)s",

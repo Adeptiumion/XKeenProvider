@@ -14,6 +14,7 @@
            Все цвета вынесены в переменные, чтобы менять тему в одном месте.
            ================================================================ */
         :root {
+            color-scheme: dark; /* тёмные нативные списки/спиннеры */
             --bg: #020403; /* фон страницы */
             --panel: rgba(0, 18, 10, .62); /* «стеклянные» панели */
             --line: rgba(0, 255, 163, .22); /* неоновые рамки */
@@ -41,17 +42,17 @@
             overflow-x: hidden;
         }
 
-        /* Фоновая сетка. z-index:-3 — уходит под контент. */
+        /* Фоновая сетка. Сделана заметнее, чтобы фон не читался как чёрный. */
         body::before {
             content: "";
             position: fixed;
             inset: 0;
             z-index: -3;
-            background-image: linear-gradient(rgba(0, 255, 163, .045) 1px, transparent 1px),
-            linear-gradient(90deg, rgba(0, 255, 163, .045) 1px, transparent 1px);
+            background-image: linear-gradient(rgba(0, 255, 163, .085) 1px, transparent 1px),
+            linear-gradient(90deg, rgba(0, 255, 163, .085) 1px, transparent 1px);
             background-size: 44px 44px;
-            -webkit-mask-image: radial-gradient(circle at 50% 0, #000 20%, transparent 80%);
-            mask-image: radial-gradient(circle at 50% 0, #000 20%, transparent 80%);
+            -webkit-mask-image: radial-gradient(circle at 50% 0, #000 30%, transparent 88%);
+            mask-image: radial-gradient(circle at 50% 0, #000 30%, transparent 88%);
         }
 
         /* Сканлайны CRT. pointer-events:none — не мешают кликам. */
@@ -62,7 +63,7 @@
             z-index: -2;
             pointer-events: none;
             background: repeating-linear-gradient(0deg, rgba(0, 0, 0, .22) 0 1px, transparent 1px 3px);
-            opacity: .55;
+            opacity: .35;
         }
 
         /* ================================================================
@@ -307,11 +308,52 @@
             box-shadow: 0 0 8px var(--grn)
         }
 
+        /* Сортировка и интервал: свои стрелки вместо системных виджетов. */
+        .sel, .iv {
+            appearance: none;
+            -webkit-appearance: none;
+            background-color: #000;
+            border: 1px solid var(--line);
+            color: var(--tx);
+            font: inherit;
+            font-size: 11px;
+            letter-spacing: 1px;
+            outline: none;
+            padding: 9px 30px 9px 11px;
+            cursor: pointer;
+            background-image: linear-gradient(45deg, transparent 50%, var(--grn) 50%),
+            linear-gradient(135deg, var(--grn) 50%, transparent 50%);
+            background-position: calc(100% - 14px) calc(50% - 2px),
+            calc(100% - 9px) calc(50% - 2px);
+            background-size: 5px 5px, 5px 5px;
+            background-repeat: no-repeat;
+            transition: .15s;
+        }
+
+        .sel:hover, .sel:focus, .iv:hover, .iv:focus {
+            border-color: var(--grn);
+            box-shadow: 0 0 0 3px rgba(0, 255, 163, .1)
+        }
+
+        .sel option {
+            background: #020a06;
+            color: var(--tx);
+        }
+
         .iv {
             width: 86px;
             min-width: 0;
             text-align: center;
-            padding: 9px
+            padding: 9px 10px;
+            background-image: none; /* числу стрелка не нужна */
+            -moz-appearance: textfield; /* Firefox: без системных крутилок */
+        }
+
+        /* Убирает системные «крутилки» у number. */
+        .iv::-webkit-outer-spin-button,
+        .iv::-webkit-inner-spin-button {
+            -webkit-appearance: none;
+            margin: 0
         }
 
         /* ================================================================
@@ -455,6 +497,15 @@
             overflow: hidden;
             text-overflow: ellipsis;
             white-space: nowrap
+        }
+
+        /* Выходной IP сверху, входной адрес — мелкой строкой снизу. */
+        .addr .via {
+            display: block;
+            font-size: 9px;
+            opacity: .55;
+            overflow: hidden;
+            text-overflow: ellipsis
         }
 
         .ping {
@@ -709,8 +760,7 @@
     <section class="panel listp">
         <div class="ltop">
             <input id="q" class="search" placeholder="search by name or address" oninput="render()">
-            <select id="sort" onchange="render()"
-                    style="background:#000;color:var(--tx);border:1px solid var(--line);padding:9px">
+            <select id="sort" class="sel" onchange="render()">
                 <option value="ping">BY PING</option>
                 <option value="name">BY NAME</option>
             </select>
@@ -930,6 +980,9 @@
        РЕНДЕР СПИСКА
        ================================================================ */
     const pingClass = p => p == null ? "" : p < 90 ? "g" : p < 220 ? "y" : "r";
+    // До микроподключения показываем TCP-пинг, после — только реальный.
+    // Если узел проверен и не работает — null (✗).
+    const msOf = n => n.exit_ms != null ? n.exit_ms : (n.checked ? null : n.ping);
 
     function render() {
         const query = (el("q").value || "").toLowerCase();
@@ -940,16 +993,19 @@
         if (query) items = items.filter(x =>
             x.node.name.toLowerCase().includes(query) ||
             x.node.host.includes(query) ||
+            (x.node.ip || "").includes(query) ||
+            (x.node.exit_ip || "").includes(query) ||
             (x.node.country || "").toLowerCase().includes(query));
         items.sort((a, b) => sortMode === "name"
             ? a.node.name.localeCompare(b.node.name)
-            : ((a.node.ping ?? 1e9) - (b.node.ping ?? 1e9)));
+            : ((msOf(a.node) ?? 1e9) - (msOf(b.node) ?? 1e9)));
 
         // Карточки статистики.
         el("stCount").textContent = (S.nodes || []).length;
         el("stDir").textContent = S.config_dir || "not set";
-        const alive = (S.nodes || []).filter(n => n.ping != null).sort((a, b) => a.ping - b.ping);
-        el("stBest").textContent = alive.length ? alive[0].ping + " ms" : "—";
+        const alive = (S.nodes || []).filter(n => msOf(n) != null)
+            .sort((a, b) => msOf(a) - msOf(b));
+        el("stBest").textContent = alive.length ? msOf(alive[0]) + " ms" : "—";
 
         const box = el("rows");
         if (!items.length) {
@@ -959,19 +1015,25 @@
         }
 
         box.innerHTML = items.map(({node, index}) => {
-            const color = pingClass(node.ping);
+            const ms = msOf(node);
+            const dead = node.checked && !node.exit_ip;   // проверен и не работает
+            const color = dead ? "r" : pingClass(ms);
             // 0..4 «палочки» сигнала по задержке.
-            const signal = node.ping == null ? 0
-                : node.ping < 80 ? 4 : node.ping < 160 ? 3 : node.ping < 300 ? 2 : 1;
+            const signal = (dead || ms == null) ? 0
+                : ms < 80 ? 4 : ms < 160 ? 3 : ms < 300 ? 2 : 1;
             // ⚠ с подсказкой причины, если узел несовместим с ядром.
             const warn = node.problem
                 ? ` <span class="warn" title="${esc(node.problem)}">⚠</span>` : "";
+            // Выходной IP (после микроподключения) либо входной адрес.
+            const addr = node.exit_ip
+                ? `→ ${esc(node.exit_ip)}<span class="via">${esc(node.host)}:${node.port}</span>`
+                : `${esc(node.ip || node.host)}:${node.port}`;
 
             return `<div class="nrow ${node.key === S.active ? "act" : ""}">
         <span class="rank ${index < 3 ? "b" : ""}">${String(index + 1).padStart(2, "0")}</span>
         <span class="nm">${flagHtml(node.country)}<span>${esc(node.name)}</span>${warn}</span>
-        <span class="addr">${esc(node.host)}:${node.port}</span>
-        <span class="ping ${color}">${node.ping == null ? "—" : node.ping + "ms"}
+        <span class="addr" title="${esc(node.host)}:${node.port}">${addr}</span>
+        <span class="ping ${color}">${dead ? "✗" : (ms == null ? "—" : ms + "ms")}
           <span class="sig">${[1, 2, 3, 4].map(k =>
                 `<i class="${k <= signal ? "on" : ""}"></i>`).join("")}</span>
         </span>
@@ -1073,9 +1135,9 @@
     }
 
     async function best() {
-        // «Лучший» = минимальный пинг среди ответивших узлов.
-        const fastest = (S.nodes || []).filter(n => n.ping != null)
-            .sort((a, b) => a.ping - b.ping)[0];
+        // «Лучший» = минимальный пинг через туннель.
+        const fastest = (S.nodes || []).filter(n => msOf(n) != null)
+            .sort((a, b) => msOf(a) - msOf(b))[0];
         if (!fastest) return toast("Run ping first", true);
         applyNode(S.nodes.indexOf(fastest));
     }
