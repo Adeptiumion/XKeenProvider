@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta name="theme-color" content="#000000">
+    <title>XK Provider</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpath d='M0 0h64v46l-18 18H0z' fill='%2300ffa3'/%3E%3Ctext x='32' y='43' font-family='monospace' font-size='26' font-weight='800' text-anchor='middle' fill='%23001a10'%3EXK%3C/text%3E%3C/svg%3E">
+    <link rel="stylesheet" href="../css/fonts.css">
+    <link rel="stylesheet" href="../css/style.css">
+</head>
+<body>
+<canvas id="particles" aria-hidden="true"></canvas>
+
+<main>
+    <!-- ШАПКА: логотип, кнопка выхода, статус ядра -->
+    <header>
+        <div class="brand">
+            <div class="mark">XK</div>
+            <div>
+                <h1>XK <span>PROVIDER</span></h1>
+                <div class="sub">subscription → config → xkeen</div>
+            </div>
+        </div>
+        <div class="right">
+            <button class="sec sm" onclick="logout()">LOG OUT</button>
+            <div class="status"><span id="dot" class="dot"></span><span id="statusText">OFFLINE</span></div>
+        </div>
+    </header>
+
+    <!-- ИСТОЧНИК: подписка или одиночная ссылка + кнопки действий -->
+    <section class="panel">
+        <label class="lbl">Source · subscription URL or vless:// link</label>
+        <div class="row">
+            <input id="source" placeholder="https://sub.example.com/sub/TOKEN  or  vless://..." autocomplete="off" spellcheck="false">
+            <button class="pri" onclick="setSource()">Load</button>
+            <button onclick="openSetup()">⚙ Path</button>
+        </div>
+        <div class="tools">
+            <button onclick="refresh()" id="refreshBtn">⟳ Refresh</button>
+            <button onclick="best()">⚡ Best</button>
+            <label class="sw"><input type="checkbox" id="auto" onchange="setAuto()"><span>AUTO</span></label>
+            <input id="interval" class="iv" type="number" min="30" step="30" onchange="setAuto()"><span class="sub">sec</span>
+            <button class="sec" onclick="logs()">Logs</button>
+            <button class="danger" id="powerBtn" onclick="togglePower()">⏻ Disconnect</button>
+        </div>
+    </section>
+
+    <!-- СТАТИСТИКА: количество узлов, лучший пинг, путь к конфигам -->
+    <section class="stats">
+        <div class="stat"><div class="k">nodes</div><div class="v" id="stCount">0</div></div>
+        <div class="stat"><div class="k">best ping</div><div class="v" id="stBest">—</div></div>
+        <div class="stat"><div class="k">config</div><div class="v sm" id="stDir">—</div></div>
+    </section>
+
+    <!-- СПИСОК УЗЛОВ: поиск, сортировка, строки -->
+    <section class="panel listp" id="listPanel">
+        <div class="ltop">
+            <input id="q" class="search" placeholder="search by name or address" oninput="render()">
+            <select id="sort" class="sel" onchange="render()">
+                <option value="ping">BY PING</option>
+                <option value="name">BY NAME</option>
+            </select>
+        </div>
+        <div class="thead"><span>#</span><span>NODE</span><span>ADDRESS</span><span>PING</span><span></span></div>
+        <div id="rows"><div class="empty">LOADING…</div></div>
+        <div class="warming hidden" id="warmingOverlay">
+            <span class="spin"></span>
+            <div class="wtx">UPDATING SUBSCRIPTION…</div>
+        </div>
+    </section>
+
+    <!-- ЛОГ: скрыт, пока не нажали кнопку -->
+    <section class="panel hidden" id="logPanel">
+        <label class="lbl">Log</label>
+        <div id="logView"></div>
+    </section>
+</main>
+
+<!-- ОВЕРЛЕЙ: путь к конфигам Xray -->
+<div class="overlay hidden" id="pathOverlay">
+    <div class="modal">
+        <h2>Xray config directory</h2>
+        <p>Set once — it is stored in config.json. Usually <code>/opt/etc/xray/configs</code>.</p>
+        <input id="cfgPath" placeholder="/opt/etc/xray/configs" autocomplete="off" spellcheck="false">
+        <button class="pri" onclick="savePath()">Save path</button>
+    </div>
+</div>
+
+<!-- ОВЕРЛЕЙ: вход или первичная настройка логина/пароля -->
+<div class="overlay hidden" id="authOverlay">
+    <div class="modal">
+        <h2 id="authTitle">SIGN IN</h2>
+        <p id="authHint">Enter your credentials to access the panel.</p>
+        <div class="pw">
+            <input id="authUser" placeholder="login" autocomplete="username">
+        </div>
+        <div class="pw">
+            <input id="authPass" type="password" placeholder="password" autocomplete="current-password">
+            <button type="button" class="eye" onclick="togglePw('authPass', this)" title="Show password">👁</button>
+        </div>
+        <div class="pw hidden" id="pw2">
+            <input id="authPass2" type="password" placeholder="repeat password" autocomplete="new-password">
+            <button type="button" class="eye" onclick="togglePw('authPass2', this)" title="Show password">👁</button>
+        </div>
+        <div class="err" id="authError"></div>
+        <button class="pri" onclick="submitAuth()" id="authBtn">SIGN IN</button>
+    </div>
+</div>
+
+<div id="toasts"></div>
+<script src="../js/app.js"></script>
+</body>
+</html>

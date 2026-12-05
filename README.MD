@@ -1,29 +1,58 @@
 # XK Provider
 
-Веб-панель для Keenetic + XKeen. Принимает URL подписки или одиночную
-`vless://` / `trojan://` ссылку, собирает outbound'ы Xray, пингует узлы,
-применяет выбранный узел в конфиг и перезапускает `xkeen`. Умеет отключать
-и включать прокси и автоматически подстраивать конфиг под версию Xray.
+Веб-панель для Keenetic + XKeen, переписанная на Go. Принимает URL подписки
+или одиночную `vless://` / `trojan://` ссылку, собирает outbound'ы Xray,
+пингует узлы по TCP и микроподключениями, применяет выбранный узел и
+перезапускает `xkeen`. Автоматически подстраивает конфиг под версию Xray.
 
-## Файлы
+## Структура
 
-| Файл            |     | Назначение                                                    |
-| --------------- | --- | ------------------------------------------------------------- |
-| `backend.py`    |     | HTTP-сервер на stdlib Python, вся логика                      |
-| `frontend.html` |     | интерфейс (тёмная тема, English UI)                           |
-| `auto.sh`       |     | установка зависимостей, запуск, остановка, автозапуск         |
-| `config.json`   |     | создаётся автоматически: путь, источник, узлы, учётные данные |
-
-Всё лежит в `/opt/etc/xkeen-provider/`.
-
-## Установка
-
-```sh
-sh /opt/etc/xkeen-provider/auto.sh
+```
+backend/    Go-модуль (точка входа cmd/main.go)
+  internal/
+    models/       сущности (Node, Config, Subscription, Outbound, ...)
+    components/   конвертеры ссылок/подписок, HttpFetcher
+    services/     детектор версии, конвертер, XKeen, NetStats
+    middlewares/  CorsMiddleware
+    handlers/     NetStatHandler, XKeenHandler
+  pkg/
+    interfaces/   контракты (DI для тестирования)
+    utils/        логгер (zap), http-хелперы, путь приложения
+frontend/   статика (html/css/js + локальные шрифты)
+build.sh    сборка дистрибутива в dist/
+auto.sh     установка/запуск на роутере
 ```
 
-## Перезапуск
+Конвенция имён: **CamelCase-файл = структура**, **snake_case-файл = функции**.
 
-```bash
-sh /opt/etc/xkeen-provider/auto.sh restart
+## Сборка (дистрибутив dist/)
+
+```sh
+sh build.sh            # архитектура определится сама (uname -m)
+sh build.sh mipsle     # явно: mipsle | mips | arm | arm64
+```
+
+Архитектуры: `mipsle`, `mips`, `arm`, `arm64`. Если собираете не на роутере,
+а на другой машине — укажите целевую архитектуру явно (на роутере её даёт
+`uname -m` или `opkg print-architecture`).
+
+В `dist/` окажется: `xkprovider` (бинарник), `frontend/` (веб), `auto.sh`.
+Содержимое `dist/` целиком копируется на роутер в `/opt/etc/xkeen-provider/`.
+
+## Запуск на роутере
+
+```sh
+sh /opt/etc/xkeen-provider/auto.sh          # запуск (ставит автозапуск)
+sh /opt/etc/xkeen-provider/auto.sh restart  # перезапуск
+sh /opt/etc/xkeen-provider/auto.sh status   # состояние
+```
+
+Порт `8090`. `config.json` и `subscription.json` создаются автоматически
+при первом запуске.
+
+## Тесты
+
+```sh
+cd backend
+go test ./...
 ```
