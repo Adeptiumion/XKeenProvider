@@ -1,4 +1,6 @@
-package services
+// Package authmixer содержит функции шифрования учётных данных и хеширования
+// пароля («миксер»).
+package authmixer
 
 import (
 	"crypto/aes"
@@ -14,17 +16,16 @@ import (
 	"path/filepath"
 )
 
-// secretFileName — имя файла с ключом шифрования (и подписи JWT).
-const secretFileName = "secret.key"
+// SecretFileName — имя файла с ключом шифрования (и подписи JWT).
+const SecretFileName = "secret.key"
 
 // secretBytes — размер ключа AES-256, байт.
 const secretBytes = 32
 
-// loadSecret возвращает ключ шифрования из secret.key; если файла нет —
-// генерирует новый случайный ключ и сохраняет его. Ключ используется и
-// для шифрования учётных данных («миксер»), и для подписи JWT-токенов.
-func loadSecret(dir string) ([]byte, error) {
-	path := filepath.Join(dir, secretFileName)
+// LoadSecret возвращает ключ шифрования из secret.key; если файла нет —
+// генерирует новый случайный ключ и сохраняет его.
+func LoadSecret(dir string) ([]byte, error) {
+	path := filepath.Join(dir, SecretFileName)
 	if data, err := os.ReadFile(path); err == nil && len(data) == secretBytes {
 		return data, nil
 	}
@@ -39,8 +40,8 @@ func loadSecret(dir string) ([]byte, error) {
 	return key, nil
 }
 
-// encrypt шифрует строку AES-256-GCM и возвращает base64(nonce + ciphertext).
-func encrypt(key []byte, plain string) (string, error) {
+// Encrypt шифрует строку AES-256-GCM и возвращает base64(nonce + ciphertext).
+func Encrypt(key []byte, plain string) (string, error) {
 	block, err := aes.NewCipher(key)
 	if err != nil {
 		return "", err
@@ -57,8 +58,8 @@ func encrypt(key []byte, plain string) (string, error) {
 	return base64.StdEncoding.EncodeToString(out), nil
 }
 
-// decrypt расшифровывает строку, полученную encrypt.
-func decrypt(key []byte, encoded string) (string, error) {
+// Decrypt расшифровывает строку, полученную Encrypt.
+func Decrypt(key []byte, encoded string) (string, error) {
 	data, err := base64.StdEncoding.DecodeString(encoded)
 	if err != nil {
 		return "", err
@@ -82,13 +83,13 @@ func decrypt(key []byte, encoded string) (string, error) {
 	return string(plain), nil
 }
 
-// hashPassword — быстрый salted SHA-256 (на mips PBKDF2 слишком дорог).
-func hashPassword(password, salt string) string {
+// HashPassword — быстрый salted SHA-256 (на mips PBKDF2 слишком дорог).
+func HashPassword(password, salt string) string {
 	sum := sha256.Sum256([]byte(salt + password))
 	return hex.EncodeToString(sum[:])
 }
 
-// verifyPassword — сравнение без утечки по времени.
-func verifyPassword(password, salt, expected string) bool {
-	return hmac.Equal([]byte(hashPassword(password, salt)), []byte(expected))
+// VerifyPassword — сравнение без утечки по времени.
+func VerifyPassword(password, salt, expected string) bool {
+	return hmac.Equal([]byte(HashPassword(password, salt)), []byte(expected))
 }

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"xkeen-provider/internal/models"
+	"xkeen-provider/internal/services/helpers"
 	"xkeen-provider/pkg/utils"
 )
 
@@ -26,19 +27,18 @@ type XrayVersionDetectorServiceImpl struct {
 // NewXrayVersionDetectorService создаёт детектор версии Xray.
 func NewXrayVersionDetectorService(binary string) *XrayVersionDetectorServiceImpl {
 	if binary == "" {
-		binary = findXray()
+		binary = helpers.FindXray()
 	}
 	return &XrayVersionDetectorServiceImpl{
 		binary: binary,
-		run:    runCommand,
+		run:    helpers.RunCommand,
 	}
 }
 
 // Detect возвращает версию установленного Xray.
 //
 // Результат кэшируется на versionTTL. Если версию определить не удалось,
-// возвращается ошибка — по ней UI показывает предупреждение о возможной
-// неподдержке.
+// возвращается ошибка — по ней UI показывает предупреждение.
 func (s *XrayVersionDetectorServiceImpl) Detect(ctx context.Context) (models.XrayVersion, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

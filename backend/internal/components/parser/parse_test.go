@@ -1,4 +1,4 @@
-package components
+package parser
 
 import (
 	"testing"
@@ -12,7 +12,7 @@ const validVlessLink = "vless://26a62cec-3476-4811-a67e-b86cb3ee718b@31.56.18.20
 	"&flow=xtls-rprx-vision#Финляндия #3"
 
 func TestParseLinkVlessReality(t *testing.T) {
-	node, err := parseLink(validVlessLink, "")
+	node, err := ParseLink(validVlessLink, "")
 	if err != nil {
 		t.Fatalf("неожиданная ошибка: %v", err)
 	}
@@ -36,7 +36,7 @@ func TestParseLinkVlessReality(t *testing.T) {
 
 func TestParseLinkXhttpTransport(t *testing.T) {
 	link := "vless://uuid@example.com:443?type=xhttp&security=tls&sni=example.com&path=/ws#Тест"
-	node, err := parseLink(link, "tag")
+	node, err := ParseLink(link, "tag")
 	if err != nil {
 		t.Fatalf("неожиданная ошибка: %v", err)
 	}
@@ -50,26 +50,25 @@ func TestParseLinkXhttpTransport(t *testing.T) {
 }
 
 func TestParseLinkRejectsTrojan(t *testing.T) {
-	// Поддерживается только VLESS — trojan-ссылка должна быть отклонена.
-	if _, err := parseLink("trojan://password@example.com:443#Тест", "tag"); err == nil {
+	if _, err := ParseLink("trojan://password@example.com:443#Тест", "tag"); err == nil {
 		t.Error("ожидалась ошибка для trojan-ссылки")
 	}
 }
 
 func TestParseLinkUnsupportedScheme(t *testing.T) {
-	if _, err := parseLink("https://example.com", "tag"); err == nil {
+	if _, err := ParseLink("https://example.com", "tag"); err == nil {
 		t.Error("ожидалась ошибка для http-ссылки")
 	}
 }
 
 func TestParseLinkMissingHost(t *testing.T) {
-	if _, err := parseLink("vless://uuid@", "tag"); err == nil {
+	if _, err := ParseLink("vless://uuid@", "tag"); err == nil {
 		t.Error("ожидалась ошибка для ссылки без хоста")
 	}
 }
 
 func TestParseLinkGarbage(t *testing.T) {
-	if _, err := parseLink("просто мусор", "tag"); err == nil {
+	if _, err := ParseLink("просто мусор", "tag"); err == nil {
 		t.Error("ожидалась ошибка для мусора")
 	}
 }

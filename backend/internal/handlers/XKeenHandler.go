@@ -3,6 +3,7 @@ package handlers
 import (
 	"net/http"
 
+	"xkeen-provider/internal/handlers/helpers"
 	"xkeen-provider/pkg/interfaces"
 	"xkeen-provider/pkg/utils"
 )
@@ -20,8 +21,8 @@ func NewXKeenHandler(service interfaces.XKeenService) *XKeenHandler {
 // Configure задаёт путь к каталогу конфигов Xray.
 func (h *XKeenHandler) Configure() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		body := readBody(r)
-		if err := h.service.Configure(r.Context(), stringField(body, "path")); err != nil {
+		body := helpers.ReadBody(r)
+		if err := h.service.Configure(r.Context(), helpers.StringField(body, "path")); err != nil {
 			utils.SendError(w, http.StatusBadRequest, err)
 			return
 		}
@@ -32,8 +33,8 @@ func (h *XKeenHandler) Configure() http.HandlerFunc {
 // LoadSource принимает URL подписки или vless-ссылку.
 func (h *XKeenHandler) LoadSource() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		body := readBody(r)
-		if err := h.service.LoadSource(r.Context(), stringField(body, "value")); err != nil {
+		body := helpers.ReadBody(r)
+		if err := h.service.LoadSource(r.Context(), helpers.StringField(body, "value")); err != nil {
 			utils.SendError(w, http.StatusBadRequest, err)
 			return
 		}
@@ -55,8 +56,8 @@ func (h *XKeenHandler) Refresh() http.HandlerFunc {
 // Apply применяет узел по индексу.
 func (h *XKeenHandler) Apply() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		body := readBody(r)
-		if err := h.service.Apply(r.Context(), intField(body, "index")); err != nil {
+		body := helpers.ReadBody(r)
+		if err := h.service.Apply(r.Context(), helpers.IntField(body, "index")); err != nil {
 			utils.SendError(w, http.StatusBadRequest, err)
 			return
 		}
@@ -67,8 +68,8 @@ func (h *XKeenHandler) Apply() http.HandlerFunc {
 // SetAuto включает/выключает авто-подбор.
 func (h *XKeenHandler) SetAuto() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		body := readBody(r)
-		if err := h.service.SetAuto(r.Context(), boolField(body, "enabled"), intField(body, "interval")); err != nil {
+		body := helpers.ReadBody(r)
+		if err := h.service.SetAuto(r.Context(), helpers.BoolField(body, "enabled"), helpers.IntField(body, "interval")); err != nil {
 			utils.SendError(w, http.StatusBadRequest, err)
 			return
 		}

@@ -1,4 +1,4 @@
-package components
+package parser
 
 import (
 	"encoding/base64"
@@ -6,8 +6,8 @@ import (
 	"strings"
 )
 
-// extractPlainLinks достаёт строки vless:// из текста.
-func extractPlainLinks(text string) []string {
+// ExtractPlainLinks достаёт строки vless:// из текста.
+func ExtractPlainLinks(text string) []string {
 	var links []string
 	for _, line := range strings.Split(text, "\n") {
 		line = strings.TrimSpace(strings.TrimSuffix(line, "\r"))
@@ -18,8 +18,8 @@ func extractPlainLinks(text string) []string {
 	return links
 }
 
-// dedupeLinks убирает дубли по host:port.
-func dedupeLinks(links []string) []string {
+// DedupeLinks убирает дубли по host:port.
+func DedupeLinks(links []string) []string {
 	seen := make(map[string]bool)
 	out := make([]string, 0, len(links))
 	for _, link := range links {
@@ -41,10 +41,10 @@ func dedupeLinks(links []string) []string {
 	return out
 }
 
-// decodeBase64 декодирует base64 в двух вариантах (обычный и url-safe).
+// DecodeBase64 декодирует base64 в двух вариантах (обычный и url-safe).
 //
 // Пробелы и переносы удаляются: панели часто отдают base64 с переносами.
-func decodeBase64(text string) string {
+func DecodeBase64(text string) string {
 	compact := strings.Join(strings.Fields(text), "")
 	if compact == "" {
 		return ""

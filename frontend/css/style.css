@@ -277,3 +277,26 @@ button.sm { padding: 7px 10px; font-size: 10px; }
     main { max-width: 780px; }
     .stats { grid-template-columns: 1fr 1fr; }
 }
+
+/* ============================ NEON BOOST ============================ */
+.mark { box-shadow: 0 0 30px rgba(0, 255, 163, .8), 0 0 60px rgba(0, 217, 255, .35); }
+h1 span { text-shadow: 0 0 18px rgba(0, 255, 163, .9), 0 0 40px rgba(0, 255, 163, .4); }
+.sub { text-shadow: 0 0 8px rgba(0, 255, 163, .35); }
+.status { box-shadow: 0 0 16px rgba(0, 255, 163, .18), inset 0 0 12px rgba(0, 255, 163, .06); }
+.dot.on { box-shadow: 0 0 16px var(--grn), 0 0 32px var(--grn); }
+.stat { box-shadow: 0 0 14px rgba(0, 255, 163, .08); }
+.stat .v { text-shadow: 0 0 22px rgba(0, 255, 163, .7), 0 0 44px rgba(0, 255, 163, .3); }
+.panel { box-shadow: 0 0 24px rgba(0, 255, 163, .05), inset 0 0 40px rgba(0, 255, 163, .03); }
+.panel:hover { border-color: rgba(0, 255, 163, .4); }
+button:hover { box-shadow: 0 0 24px rgba(0, 255, 163, .35), 0 0 48px rgba(0, 255, 163, .12); background: rgba(0, 255, 163, .08); }
+button.pri { box-shadow: 0 0 20px rgba(0, 255, 163, .45); }
+button.pri:hover { box-shadow: 0 0 36px rgba(0, 255, 163, .7), 0 0 72px rgba(0, 255, 163, .3); }
+.ping.g { text-shadow: 0 0 10px rgba(0, 255, 163, .8); }
+.warming .spin { box-shadow: 0 0 18px rgba(0, 255, 163, .4); border-top-color: #7dffd2; }
+.warming .wtx { text-shadow: 0 0 18px rgba(0, 255, 163, .9); }
+.nrow.act { box-shadow: inset 2px 0 var(--grn), 0 0 18px rgba(0, 255, 163, .12); }
+.nm .fl { box-shadow: 0 0 10px rgba(0, 255, 163, .4); }
+.toast { box-shadow: 0 0 28px rgba(0, 255, 163, .2); }
+.jbadge.ok { text-shadow: 0 0 8px rgba(0, 255, 163, .7); }
+.jbadge.s { text-shadow: 0 0 8px rgba(0, 217, 255, .7); }
+.jbadge.bad { text-shadow: 0 0 8px rgba(255, 45, 120, .7); }

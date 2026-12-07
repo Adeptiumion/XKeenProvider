@@ -1,6 +1,5 @@
-// Package components содержит переиспользуемые компоненты приложения:
-// конвертеры ссылок и подписок, загрузчик подписок по HTTP.
-package components
+// Package parser содержит функции разбора vless-ссылок и подписок.
+package parser
 
 import (
 	"encoding/json"
@@ -28,8 +27,8 @@ func firstOr(value, fallback string) string {
 	return value
 }
 
-// parseLink разбирает одиночную vless:// ссылку в узел.
-func parseLink(link, tag string) (models.Node, error) {
+// ParseLink разбирает одиночную vless:// ссылку в узел.
+func ParseLink(link, tag string) (models.Node, error) {
 	u, err := url.Parse(strings.TrimSpace(link))
 	if err != nil {
 		return models.Node{}, fmt.Errorf("некорректная ссылка: %w", err)
@@ -53,7 +52,7 @@ func parseLink(link, tag string) (models.Node, error) {
 		id = u.User.Username()
 	}
 
-	// Имя узла из фрагмента ссылки (проценты декодируются, как в Python).
+	// Имя узла из фрагмента ссылки (проценты декодируются).
 	name := u.Fragment
 	if strings.Contains(name, "%") {
 		if dec, err := url.PathUnescape(name); err == nil {

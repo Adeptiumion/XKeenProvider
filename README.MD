@@ -5,28 +5,38 @@
 микроподключениями, применяет выбранный узел и перезапускает `xkeen`.
 
 Поддерживается **только** Xray `26.6.27` и **только** протокол VLESS.
-Версия приложения: `1.26.6.27` (первая цифра — версия приложения, остальное —
-версия Xray).
+Версия приложения `1.26.6.27` задаётся в `config.json` (поле `version`),
+первая цифра — версия приложения, остальное — версия Xray.
 
 ## Структура
 
 ```
-backend/    Go-модуль (точка входа cmd/main.go)
+backend/    Go-модуль (точка входа cmd/main.go → internal/app)
   internal/
-    models/       сущности (Node, Config, Subscription, Outbound, State, журналы, ...)
-    components/   конвертеры ссылок/подписок, HttpFetcher
-    services/     детектор версии, конвертер, XKeen, NetStats, Auth
-    middlewares/  CorsMiddleware, AuthMiddleware
-    handlers/     AuthHandler, NetStatHandler, XKeenHandler, LogHandler, JournalHandler
+    app/         сборка зависимостей и запуск сервера (App, StartServer)
+    configs/     структуры JSON-конфигов приложения (Config, Subscription)
+    models/      доменные структуры (Node, Outbound, State, журналы, ...)
+    models/helpers/    вспомогательные функции моделей (deep-copy)
+    components/  структуры компонентов (HttpFetcher, конвертеры)
+    components/parser/ разбор vless-ссылок/подписок и флагов
+    services/    структуры сервисов (конвертер, XKeen, NetStats, Auth, детектор)
+    services/helpers/  вспомогательные функции сервисов (exec, поиск бинарей)
+    services/probe/    функции микроподключения (SOCKS5, exit-ip)
+    services/authmixer/ шифрование учётных данных и хеширование пароля
+    handlers/    структуры обработчиков
+    handlers/helpers/  вспомогательные функции обработчиков (чтение тела)
+    handlers/static/   раздача статики фронтенда
+    middlewares/ CorsMiddleware, AuthMiddleware
   pkg/
     interfaces/   контракты (DI для тестирования)
     utils/        логгер (zap), http-хелперы, путь приложения
-frontend/   статика (html/css/js, модули ES по слоям: api/state/ui/logs/...)
+frontend/   статика (html/css/js, модули ES по слоям)
 build.sh    сборка дистрибутива в dist/
 auto.sh     установка/запуск на роутере
 ```
 
-Конвенция имён: **CamelCase-файл = структура**, **snake_case-файл = функции**.
+Конвенция имён: **CamelCase-файл = структура**, **snake_case-файл = функции**;
+вспомогательные функции (не структуры) лежат в отдельных подпапках по смыслу.
 
 ## Аутентификация
 
@@ -55,7 +65,7 @@ sh build.sh mipsle     # явно: mipsle | mips | arm | arm64
 В `dist/` окажется: `xkprovider` (бинарник), `frontend/` (веб), `auto.sh`.
 Содержимое `dist/` целиком копируется на роутер в `/opt/etc/xkeen-provider/`.
 
-Бинарник принимает флаг версии:
+Бинарник принимает флаг версии (читает `config.json`):
 
 ```sh
 xkprovider -version    # XK Provider 1.26.6.27

@@ -3,6 +3,7 @@ package components
 import (
 	"context"
 
+	"xkeen-provider/internal/components/parser"
 	"xkeen-provider/internal/models"
 )
 
@@ -14,10 +15,10 @@ type VlessConverterImpl struct {
 
 // NewVlessConverter создаёт конвертер с заданным тегом outbound'а.
 func NewVlessConverter(tag string) *VlessConverterImpl {
-	return &VlessConverterImpl{tag: proxyTag(tag)}
+	return &VlessConverterImpl{tag: tag}
 }
 
 // Convert разбирает vless:// ссылку в узел с готовым outbound'ом.
 func (c *VlessConverterImpl) Convert(_ context.Context, link string) (models.Node, error) {
-	return parseLink(link, c.tag)
+	return parser.ParseLink(link, c.tag)
 }

@@ -1,11 +1,9 @@
-package models
+package parser
 
 import "strings"
 
-// SplitFlag извлекает ISO-код страны из emoji-флага в начале имени и
-// очищает имя от эмодзи.
-//
-// Пример: "🇫🇮 Финляндия #3" → ("FI", "Финляндия #3").
+// SplitFlag извлекает ISO-код страны из emoji-флага в начале имени и очищает
+// имя от эмодзи. Пример: "🇫🇮 Финляндия #3" → ("FI", "Финляндия #3").
 func SplitFlag(name string) (string, string) {
 	text := strings.TrimSpace(name)
 	if text == "" {
@@ -27,8 +25,7 @@ func SplitFlag(name string) (string, string) {
 	return country, cleaned
 }
 
-// isRegionalIndicator сообщает, является ли руна региональным индикатором
-// (из них составляются emoji-флаги).
+// isRegionalIndicator сообщает, является ли руна региональным индикатором.
 func isRegionalIndicator(r rune) bool {
 	return r >= 0x1F1E6 && r <= 0x1F1FF
 }

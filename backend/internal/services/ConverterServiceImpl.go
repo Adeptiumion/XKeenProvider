@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"sort"
 
-	"xkeen-provider/internal/components"
+	"xkeen-provider/internal/components/parser"
 	"xkeen-provider/internal/models"
 	"xkeen-provider/pkg/interfaces"
 )
@@ -29,7 +29,7 @@ func NewConverterService(
 // ConvertSubscription разбирает сырой текст подписки в узлы.
 func (s *ConverterServiceImpl) ConvertSubscription(ctx context.Context, raw string) ([]models.Node, error) {
 	// JSON-конфиг панели разбирается напрямую.
-	if nodes, ok := components.ParseJSONSubscription(raw, s.tag); ok {
+	if nodes, ok := parser.ParseJSONSubscription(raw, s.tag); ok {
 		result := s.finalizeAll(nodes)
 		if len(result) == 0 {
 			return nil, fmt.Errorf("ничего не разобралось")
@@ -66,7 +66,7 @@ func (s *ConverterServiceImpl) ConvertLink(ctx context.Context, link string) (mo
 
 // finalize чистит имя узла и извлекает ISO-код страны.
 func (s *ConverterServiceImpl) finalize(node models.Node) models.Node {
-	node.Country, node.Name = models.SplitFlag(node.Name)
+	node.Country, node.Name = parser.SplitFlag(node.Name)
 	return node
 }
 

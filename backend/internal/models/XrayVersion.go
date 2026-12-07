@@ -2,6 +2,9 @@ package models
 
 import "regexp"
 
+// SupportedXray — единственная поддерживаемая версия ядра Xray.
+const SupportedXray = "26.6.27"
+
 // XrayVersion — версия установленного ядра Xray.
 type XrayVersion struct {
 	// Raw — исходная строка версии, например "26.6.27".

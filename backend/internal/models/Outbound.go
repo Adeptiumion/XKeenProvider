@@ -1,10 +1,11 @@
 package models
 
+import "xkeen-provider/internal/models/helpers"
+
 // Outbound — outbound-объект конфига Xray.
 //
 // Представлен как сырой JSON-объект (map[string]any), чтобы сохранять
-// произвольные поля протоколов без ручного описания схемы. Работа идёт
-// через методы ниже.
+// произвольные поля протоколов без ручного описания схемы.
 type Outbound map[string]any
 
 // Protocol возвращает протокол outbound'а (vless/...).
@@ -64,5 +65,5 @@ func (o Outbound) Endpoint() (string, int, bool) {
 
 // Clone возвращает глубокую копию outbound'а.
 func (o Outbound) Clone() Outbound {
-	return deepCopyMap(o)
+	return helpers.DeepCopyMap(o)
 }

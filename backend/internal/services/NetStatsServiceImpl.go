@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"xkeen-provider/internal/models"
+	"xkeen-provider/internal/services/helpers"
+	"xkeen-provider/internal/services/probe"
 	"xkeen-provider/pkg/utils"
 )
 
@@ -36,7 +38,7 @@ type NetStatsServiceImpl struct {
 // NewNetStatsService создаёт сервис измерений.
 func NewNetStatsService(binary string) *NetStatsServiceImpl {
 	if binary == "" {
-		binary = findXray()
+		binary = helpers.FindXray()
 	}
 	return &NetStatsServiceImpl{
 		attempts: pingAttempts,
@@ -51,7 +53,7 @@ func NewNetStatsService(binary string) *NetStatsServiceImpl {
 
 // PingMany измеряет TCP-пинг и фактический IP для списка узлов параллельно.
 func (s *NetStatsServiceImpl) PingMany(ctx context.Context, nodes []models.Node) []models.NetStat {
-	utils.Info("пинг: " + itoa(len(nodes)) + " узлов параллельно")
+	utils.Info("пинг: " + helpers.Itoa(len(nodes)) + " узлов параллельно")
 	stats := make([]models.NetStat, len(nodes))
 	var wg sync.WaitGroup
 	for i := range nodes {
@@ -67,30 +69,27 @@ func (s *NetStatsServiceImpl) PingMany(ctx context.Context, nodes []models.Node)
 
 // probe — TCP-проба: замер handshake и фактический адрес из getpeername.
 func (s *NetStatsServiceImpl) probe(ctx context.Context, node models.Node) models.NetStat {
-	target := dialHost(node)
+	target := probe.DialHost(node)
 	best := -1
 	realIP := ""
 	for i := 0; i < s.attempts; i++ {
 		start := time.Now()
 		conn, err := s.dial(ctx, "tcp", net.JoinHostPort(target, strconv.Itoa(node.Port)))
 		if err != nil {
-			utils.Debug("TCP-пинг " + node.Name + ": попытка " + itoa(i+1) + "/" + itoa(s.attempts) + " не удалась (" + err.Error() + ")")
 			continue
 		}
-		realIP = remoteIP(conn)
+		realIP = probe.RemoteIP(conn)
 		_ = conn.Close()
-		ms := int(time.Since(start).Milliseconds())
-		utils.Debug("TCP-пинг " + node.Name + ": соединение с " + realIP + " за " + itoa(ms) + "мс")
-		if best < 0 || ms < best {
+		if ms := int(time.Since(start).Milliseconds()); best < 0 || ms < best {
 			best = ms
 		}
 	}
 	stat := models.NetStat{RealIP: realIP}
 	if best >= 0 {
-		stat.Ping = intPtr(best)
-		utils.Info("TCP-пинг " + node.Name + ": лучший " + itoa(best) + "мс, реальный адрес " + realIP)
+		stat.Ping = helpers.IntPtr(best)
+		utils.Info("TCP-пинг " + node.Name + ": лучший " + helpers.Itoa(best) + "мс, реальный адрес " + realIP)
 	} else {
-		utils.Warn("TCP-пинг " + node.Name + ": узел недоступен (" + target + ":" + itoa(node.Port) + ")")
+		utils.Warn("TCP-пинг " + node.Name + ": узел недоступен (" + target + ":" + helpers.Itoa(node.Port) + ")")
 	}
 	return stat
 }
@@ -103,8 +102,8 @@ func (s *NetStatsServiceImpl) ProbeExitIP(ctx context.Context, outbound models.O
 	s.probeMu.Lock()
 	defer s.probeMu.Unlock()
 
-	port := freePort()
-	utils.Debug("exitip: временный Xray на порту " + itoa(port))
+	port := probe.FreePort()
+	utils.Debug("exitip: временный Xray на порту " + helpers.Itoa(port))
 	cfgPath := filepath.Join(os.TempDir(), fmt.Sprintf("xkprovider-exitip-%d-%d.json", os.Getpid(), port))
 	payload := map[string]any{
 		"log": map[string]any{"loglevel": "error"},
@@ -138,13 +137,13 @@ func (s *NetStatsServiceImpl) ProbeExitIP(ctx context.Context, outbound models.O
 		_ = os.Remove(cfgPath)
 	}()
 
-	if !waitPort(ctx, port, 3*time.Second) {
+	if !probe.WaitPort(ctx, port, 3*time.Second) {
 		utils.Warn("exitip: временный Xray не поднял SOCKS-порт")
 		return models.NetStat{}, fmt.Errorf("временный Xray не поднял SOCKS-порт")
 	}
-	utils.Debug("exitip: SOCKS-порт готов, запрашиваю выходной IP")
+
 	start := time.Now()
-	ip, err := fetchExitIP(port, exitIPTimeout)
+	ip, err := probe.FetchExitIP(port, exitIPTimeout)
 	if err != nil {
 		return models.NetStat{}, err
 	}
@@ -152,6 +151,6 @@ func (s *NetStatsServiceImpl) ProbeExitIP(ctx context.Context, outbound models.O
 		return models.NetStat{}, fmt.Errorf("выходной IP не получен — узел не пропускает трафик")
 	}
 	ms := int(time.Since(start).Milliseconds())
-	utils.Info("exitip: " + ip + " за " + itoa(ms) + "мс")
-	return models.NetStat{ExitIP: ip, ExitPing: intPtr(ms), Checked: true}, nil
+	utils.Info("exitip: " + ip + " за " + helpers.Itoa(ms) + "мс")
+	return models.NetStat{ExitIP: ip, ExitPing: helpers.IntPtr(ms), Checked: true}, nil
 }

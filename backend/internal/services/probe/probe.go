@@ -1,4 +1,5 @@
-package services
+// Package probe содержит функции микроподключения и измерения адресов.
+package probe
 
 import (
 	"context"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"xkeen-provider/internal/models"
+	"xkeen-provider/internal/services/helpers"
 )
 
 // exitIPTarget — сервис определения выходного IP.
@@ -20,8 +22,8 @@ const exitIPTarget = "api.ipify.org"
 // exitIPRe — IPv4-адрес в теле ответа.
 var exitIPRe = regexp.MustCompile(`\b(\d{1,3}(?:\.\d{1,3}){3})\b`)
 
-// freePort — свободный локальный порт для временного SOCKS-инбаунда.
-func freePort() int {
+// FreePort — свободный локальный порт для временного SOCKS-инбаунда.
+func FreePort() int {
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return 0
@@ -30,8 +32,8 @@ func freePort() int {
 	return l.Addr().(*net.TCPAddr).Port
 }
 
-// waitPort ждёт, пока порт начнёт принимать соединения.
-func waitPort(ctx context.Context, port int, timeout time.Duration) bool {
+// WaitPort ждёт, пока порт начнёт принимать соединения.
+func WaitPort(ctx context.Context, port int, timeout time.Duration) bool {
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
 		var d net.Dialer
@@ -49,8 +51,8 @@ func waitPort(ctx context.Context, port int, timeout time.Duration) bool {
 	return false
 }
 
-// fetchExitIP выполняет SOCKS5 CONNECT + TLS + GET / к сервису определения IP.
-func fetchExitIP(port int, timeout time.Duration) (string, error) {
+// FetchExitIP выполняет SOCKS5 CONNECT + TLS + GET / к сервису определения IP.
+func FetchExitIP(port int, timeout time.Duration) (string, error) {
 	conn, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), timeout)
 	if err != nil {
 		return "", err
@@ -129,13 +131,13 @@ func skipSocksAddr(conn net.Conn, atyp byte) error {
 	}
 }
 
-// dialHost — чем реально подключаться для TCP-пинга. Если в host сохранён IP,
+// DialHost — чем реально подключаться для TCP-пинга. Если в host сохранён IP,
 // а serverName — домен, резолвящийся в тот же IP, подключаемся по домену.
-func dialHost(node models.Node) string {
-	if !isIP(node.Host) {
+func DialHost(node models.Node) string {
+	if !helpers.IsIP(node.Host) {
 		return node.Host
 	}
-	name := serverName(node.Outbound)
+	name := ServerName(node.Outbound)
 	if name == "" {
 		return node.Host
 	}
@@ -151,8 +153,8 @@ func dialHost(node models.Node) string {
 	return node.Host
 }
 
-// serverName достаёт домен из TLS/Reality serverName, если это не IP.
-func serverName(outbound models.Outbound) string {
+// ServerName достаёт домен из TLS/Reality serverName, если это не IP.
+func ServerName(outbound models.Outbound) string {
 	stream, _ := outbound["streamSettings"].(map[string]any)
 	for _, key := range []string{"realitySettings", "tlsSettings"} {
 		section, _ := stream[key].(map[string]any)
@@ -160,15 +162,15 @@ func serverName(outbound models.Outbound) string {
 		if name == "" {
 			name, _ = section["host"].(string)
 		}
-		if name != "" && !isIP(name) {
+		if name != "" && !helpers.IsIP(name) {
 			return name
 		}
 	}
 	return ""
 }
 
-// remoteIP — IP-адрес удалённой стороны соединения.
-func remoteIP(conn net.Conn) string {
+// RemoteIP — IP-адрес удалённой стороны соединения.
+func RemoteIP(conn net.Conn) string {
 	if addr, ok := conn.RemoteAddr().(*net.TCPAddr); ok {
 		return addr.IP.String()
 	}

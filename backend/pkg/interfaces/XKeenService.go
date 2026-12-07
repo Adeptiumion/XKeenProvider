@@ -46,6 +46,10 @@ type XKeenService interface {
 	// State возвращает состояние для UI.
 	State(ctx context.Context) (models.State, error)
 
+	// Version возвращает версию приложения (из config.json) и поддерживаемую
+	// версию Xray.
+	Version() (string, string)
+
 	// Checks возвращает журнал проверок соединения (жив/не жив, смена хоста).
 	Checks() []models.CheckEntry
 

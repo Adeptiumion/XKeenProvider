@@ -3,11 +3,12 @@ package handlers
 import (
 	"net/http"
 
+	"xkeen-provider/internal/handlers/helpers"
 	"xkeen-provider/pkg/interfaces"
 	"xkeen-provider/pkg/utils"
 )
 
-// NetStatHandler — ручки для определения пинга и реального адреса до сервера.
+// NetStatHandler — ручки для определения пинга, реального адреса и состояния.
 type NetStatHandler struct {
 	service interfaces.XKeenService
 }
@@ -15,6 +16,14 @@ type NetStatHandler struct {
 // NewNetStatHandler создаёт обработчик net-stat маршрутов.
 func NewNetStatHandler(service interfaces.XKeenService) *NetStatHandler {
 	return &NetStatHandler{service: service}
+}
+
+// Version отдаёт версию приложения и поддерживаемую версию Xray (публичный).
+func (h *NetStatHandler) Version() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		app, xray := h.service.Version()
+		utils.SendJSON(w, http.StatusOK, map[string]string{"version": app, "xray": xray})
+	}
 }
 
 // ReadState отдаёт состояние панели.
@@ -43,8 +52,8 @@ func (h *NetStatHandler) Ping() http.HandlerFunc {
 // CheckExitIP проверяет узел реальным микроподключением.
 func (h *NetStatHandler) CheckExitIP() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		body := readBody(r)
-		if err := h.service.CheckExitIP(r.Context(), intField(body, "index")); err != nil {
+		body := helpers.ReadBody(r)
+		if err := h.service.CheckExitIP(r.Context(), helpers.IntField(body, "index")); err != nil {
 			utils.SendError(w, http.StatusBadRequest, err)
 			return
 		}

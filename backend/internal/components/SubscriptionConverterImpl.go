@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"strings"
+
+	"xkeen-provider/internal/components/parser"
 )
 
 // SubscriptionConverterImpl — извлекает vless-ссылки из сырого текста
@@ -22,11 +24,11 @@ func (c *SubscriptionConverterImpl) Extract(_ context.Context, raw string) ([]st
 		return nil, fmt.Errorf("пустой текст подписки")
 	}
 	if !strings.Contains(text, "://") {
-		text = decodeBase64(text)
+		text = parser.DecodeBase64(text)
 	}
-	links := extractPlainLinks(text)
+	links := parser.ExtractPlainLinks(text)
 	if len(links) == 0 {
 		return nil, fmt.Errorf("в подписке не найдено ни одной vless-ссылки")
 	}
-	return dedupeLinks(links), nil
+	return parser.DedupeLinks(links), nil
 }

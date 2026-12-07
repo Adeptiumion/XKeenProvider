@@ -1,16 +1,24 @@
-package models
+// Package configs содержит структуры, описывающие JSON-конфиги приложения
+// (config.json и subscription.json).
+package configs
 
-// DefaultInterval — период авто-подбора по умолчанию, сек.
-const DefaultInterval = 300
-
-// MinInterval — нижняя граница периода авто-подбора, сек.
-const MinInterval = 30
+// Значения по умолчанию для конфига приложения.
+const (
+	// DefaultAppVersion — версия приложения по умолчанию (1.26.6.27).
+	DefaultAppVersion = "1.26.6.27"
+	// DefaultInterval — период авто-подбора по умолчанию, сек.
+	DefaultInterval = 300
+	// MinInterval — нижняя граница периода авто-подбора, сек.
+	MinInterval = 30
+)
 
 // Config — модель config.json (настройки панели без тяжёлых outbound'ов).
 //
 // Узлы не хранятся здесь целиком: сырые ссылки лежат в subscription.json,
 // а outbound'ы пересобираются на каждом refresh.
 type Config struct {
+	// Version — версия приложения (1.26.6.27).
+	Version string `json:"version"`
 	// ConfigDir — каталог конфигов Xray (путь к 04_outbounds.json).
 	ConfigDir string `json:"config_dir"`
 	// Source — URL подписки или vless-ссылка.
@@ -27,7 +35,7 @@ type Config struct {
 
 // NewConfig возвращает конфиг с разумными значениями по умолчанию.
 func NewConfig() Config {
-	return Config{Interval: DefaultInterval, Enabled: true}
+	return Config{Version: DefaultAppVersion, Interval: DefaultInterval, Enabled: true}
 }
 
 // SanitizeInterval приводит период авто-подбора к допустимым границам.
@@ -35,4 +43,13 @@ func (c *Config) SanitizeInterval() {
 	if c.Interval < MinInterval {
 		c.Interval = MinInterval
 	}
+}
+
+// EffectiveVersion возвращает версию приложения, подставляя значение по
+// умолчанию, если поле пустое (например, конфиг создан старой версией).
+func (c *Config) EffectiveVersion() string {
+	if c.Version == "" {
+		return DefaultAppVersion
+	}
+	return c.Version
 }

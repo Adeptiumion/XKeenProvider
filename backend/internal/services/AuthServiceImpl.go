@@ -16,6 +16,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 
 	"xkeen-provider/internal/models"
+	"xkeen-provider/internal/services/authmixer"
 )
 
 // Срок жизни токенов.
@@ -54,7 +55,7 @@ type AuthServiceImpl struct {
 
 // NewAuthService создаёт сервис аутентификации и готовит ключ шифрования.
 func NewAuthService(dir string) (*AuthServiceImpl, error) {
-	secret, err := loadSecret(dir)
+	secret, err := authmixer.LoadSecret(dir)
 	if err != nil {
 		return nil, err
 	}
@@ -87,14 +88,14 @@ func (s *AuthServiceImpl) Setup(_ context.Context, username, password string) (m
 	if _, err := rand.Read(salt); err != nil {
 		return models.Tokens{}, err
 	}
-	enc, err := encrypt(s.secret, username)
+	enc, err := authmixer.Encrypt(s.secret, username)
 	if err != nil {
 		return models.Tokens{}, err
 	}
 	rec := userRecord{
 		Username: enc,
 		Salt:     hex.EncodeToString(salt),
-		Hash:     hashPassword(password, hex.EncodeToString(salt)),
+		Hash:     authmixer.HashPassword(password, hex.EncodeToString(salt)),
 	}
 	if err := s.save(rec); err != nil {
 		return models.Tokens{}, err
@@ -108,11 +109,11 @@ func (s *AuthServiceImpl) Login(_ context.Context, username, password string) (m
 	if err != nil {
 		return models.Tokens{}, errors.New("учётные данные не заданы")
 	}
-	stored, err := decrypt(s.secret, rec.Username)
+	stored, err := authmixer.Decrypt(s.secret, rec.Username)
 	if err != nil {
 		return models.Tokens{}, errors.New("не удалось прочитать учётные данные")
 	}
-	if stored != username || !verifyPassword(password, rec.Salt, rec.Hash) {
+	if stored != username || !authmixer.VerifyPassword(password, rec.Salt, rec.Hash) {
 		return models.Tokens{}, errors.New("неверный логин или пароль")
 	}
 	return s.issueTokens(username)
@@ -207,14 +208,9 @@ func (s *AuthServiceImpl) save(rec userRecord) error {
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(filepath.Join(s.dir, usersFileName), data)
-}
-
-// writeFileAtomic — атомарная запись через временный файл.
-func writeFileAtomic(path string, data []byte) error {
-	tmp := path + ".tmp"
+	tmp := filepath.Join(s.dir, usersFileName) + ".tmp"
 	if err := os.WriteFile(tmp, data, 0o600); err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	return os.Rename(tmp, filepath.Join(s.dir, usersFileName))
 }

@@ -12,7 +12,9 @@ import (
 	"sync/atomic"
 	"time"
 
+	"xkeen-provider/internal/configs"
 	"xkeen-provider/internal/models"
+	"xkeen-provider/internal/services/helpers"
 	"xkeen-provider/pkg/interfaces"
 	"xkeen-provider/pkg/utils"
 )
@@ -69,8 +71,8 @@ func NewXKeenService(
 		converter:        converter,
 		netStats:         netStats,
 		version:          version,
-		xkeenBin:         findXkeen(),
-		run:              runCommand,
+		xkeenBin:         helpers.FindXkeen(),
+		run:              helpers.RunCommand,
 		checks:           NewJournal[models.CheckEntry](journalSize),
 		warmups:          NewJournal[models.WarmupEntry](journalSize),
 	}
@@ -92,23 +94,23 @@ func (s *XKeenServiceImpl) Start(ctx context.Context) {
 
 // ------------------------- хранилище -----------------------------------
 
-func (s *XKeenServiceImpl) loadConfig() (models.Config, error) {
+func (s *XKeenServiceImpl) loadConfig() (configs.Config, error) {
 	data, err := os.ReadFile(s.configPath)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return models.NewConfig(), nil
+			return configs.NewConfig(), nil
 		}
-		return models.Config{}, err
+		return configs.Config{}, err
 	}
-	var cfg models.Config
+	var cfg configs.Config
 	if err := json.Unmarshal(data, &cfg); err != nil {
-		return models.NewConfig(), nil
+		return configs.NewConfig(), nil
 	}
 	cfg.SanitizeInterval()
 	return cfg, nil
 }
 
-func (s *XKeenServiceImpl) saveConfig(cfg models.Config) error {
+func (s *XKeenServiceImpl) saveConfig(cfg configs.Config) error {
 	cfg.SanitizeInterval()
 	data, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
@@ -117,7 +119,7 @@ func (s *XKeenServiceImpl) saveConfig(cfg models.Config) error {
 	return utils.AtomicWriteFile(s.configPath, data)
 }
 
-func (s *XKeenServiceImpl) saveSubscription(sub models.Subscription) error {
+func (s *XKeenServiceImpl) saveSubscription(sub configs.Subscription) error {
 	data, err := json.MarshalIndent(sub, "", "  ")
 	if err != nil {
 		return err
@@ -126,17 +128,17 @@ func (s *XKeenServiceImpl) saveSubscription(sub models.Subscription) error {
 }
 
 // loadSubscription читает subscription.json.
-func (s *XKeenServiceImpl) loadSubscription() (models.Subscription, error) {
+func (s *XKeenServiceImpl) loadSubscription() (configs.Subscription, error) {
 	data, err := os.ReadFile(s.subscriptionPath)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return models.Subscription{}, nil
+			return configs.Subscription{}, nil
 		}
-		return models.Subscription{}, err
+		return configs.Subscription{}, err
 	}
-	var sub models.Subscription
+	var sub configs.Subscription
 	if err := json.Unmarshal(data, &sub); err != nil {
-		return models.Subscription{}, nil
+		return configs.Subscription{}, nil
 	}
 	return sub, nil
 }
@@ -257,18 +259,18 @@ func (s *XKeenServiceImpl) reload(ctx context.Context, source string) error {
 	if len(links) == 0 {
 		rawCache = raw
 	}
-	sub := models.Subscription{URL: source, Links: links, Raw: rawCache, UpdatedAt: time.Now()}
+	sub := configs.Subscription{URL: source, Links: links, Raw: rawCache, UpdatedAt: time.Now()}
 	if err := s.saveSubscription(sub); err != nil {
 		return err
 	}
 	s.setNodes(nodes)
-	utils.Info("подписка обновлена: " + itoa(len(nodes)) + " узлов")
+	utils.Info("подписка обновлена: " + helpers.Itoa(len(nodes)) + " узлов")
 	return nil
 }
 
 // fetchRaw загружает текст подписки (HTTP или прямая ссылка).
 func (s *XKeenServiceImpl) fetchRaw(ctx context.Context, source string) (string, error) {
-	if isHTTPURL(source) {
+	if helpers.IsHTTPURL(source) {
 		return s.fetcher.Fetch(ctx, source)
 	}
 	return source, nil
@@ -360,7 +362,7 @@ func (s *XKeenServiceImpl) WarmUp(ctx context.Context) {
 	if len(nodes) == 0 {
 		return
 	}
-	utils.Info("warm-up начат: " + itoa(len(nodes)) + " узлов")
+	utils.Info("warm-up начат: " + helpers.Itoa(len(nodes)) + " узлов")
 
 	results := make([]models.WarmupResult, 0, len(nodes))
 	alive := 0
@@ -374,7 +376,7 @@ func (s *XKeenServiceImpl) WarmUp(ctx context.Context) {
 			OK:     err == nil,
 			ExitIP: nodes[i].ExitIP,
 			Ping:   nodes[i].ExitPing,
-			Error:  errString(err),
+			Error:  helpers.ErrString(err),
 		})
 		s.setNodes(nodes) // инкрементально, чтобы UI видел прогресс
 	}
@@ -421,8 +423,8 @@ func (s *XKeenServiceImpl) SetAuto(_ context.Context, enabled bool, interval int
 		return err
 	}
 	cfg.Auto = enabled
-	if interval < models.MinInterval {
-		interval = models.DefaultInterval
+	if interval < configs.MinInterval {
+		interval = configs.DefaultInterval
 	}
 	cfg.Interval = interval
 	return s.saveConfig(cfg)
@@ -434,7 +436,7 @@ func (s *XKeenServiceImpl) Enable(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	idx := indexByKey(s.snapshot(), s.actualActive(cfg))
+	idx := helpers.IndexByKey(s.snapshot(), s.actualActive(cfg))
 	if idx >= 0 && cfg.ConfigDir != "" {
 		if err := s.applyOutbound(cfg, s.snapshot()[idx].Outbound); err != nil {
 			return err
@@ -465,7 +467,7 @@ func (s *XKeenServiceImpl) Restart(ctx context.Context) error {
 }
 
 // applyOutbound пишет 04_outbounds.json и перезапускает ядро.
-func (s *XKeenServiceImpl) applyOutbound(cfg models.Config, outbound models.Outbound) error {
+func (s *XKeenServiceImpl) applyOutbound(cfg configs.Config, outbound models.Outbound) error {
 	payload := models.NewOutboundsCfg(outbound)
 	data, err := json.MarshalIndent(payload, "", "  ")
 	if err != nil {
@@ -502,6 +504,13 @@ func (s *XKeenServiceImpl) runXKeen(ctx context.Context, arg string, check bool)
 
 // ------------------------- состояние ------------------------------------
 
+// Version возвращает версию приложения (из config.json) и поддерживаемую
+// версию Xray.
+func (s *XKeenServiceImpl) Version() (string, string) {
+	cfg, _ := s.loadConfig()
+	return cfg.EffectiveVersion(), models.SupportedXray
+}
+
 // State возвращает состояние панели для UI.
 func (s *XKeenServiceImpl) State(ctx context.Context) (models.State, error) {
 	cfg, err := s.loadConfig()
@@ -514,7 +523,7 @@ func (s *XKeenServiceImpl) State(ctx context.Context) (models.State, error) {
 		public = append(public, n)
 	}
 	return models.State{
-		Version:   models.AppVersion,
+		Version:   cfg.EffectiveVersion(),
 		Xray:      models.SupportedXray,
 		XrayWarn:  s.xrayWarning(ctx),
 		ConfigDir: cfg.ConfigDir,
@@ -558,7 +567,7 @@ func (s *XKeenServiceImpl) isRunning(ctx context.Context) bool {
 }
 
 // actualActive — реально применённый узел по 04_outbounds.json, а не по кэшу.
-func (s *XKeenServiceImpl) actualActive(cfg models.Config) string {
+func (s *XKeenServiceImpl) actualActive(cfg configs.Config) string {
 	if cfg.ConfigDir == "" {
 		return cfg.Active
 	}
@@ -604,7 +613,7 @@ func (s *XKeenServiceImpl) AutoTick(ctx context.Context) {
 	if len(nodes) == 0 {
 		return
 	}
-	idx := indexByKey(nodes, s.actualActive(cfg))
+	idx := helpers.IndexByKey(nodes, s.actualActive(cfg))
 	if idx < 0 {
 		s.WarmUp(ctx)
 		s.switchToBest(cfg)
@@ -635,19 +644,19 @@ func (s *XKeenServiceImpl) AutoTick(ctx context.Context) {
 // autoDelay возвращает паузу до следующего тика.
 func (s *XKeenServiceImpl) autoDelay() time.Duration {
 	cfg, _ := s.loadConfig()
-	return time.Duration(max(cfg.Interval, models.MinInterval)) * time.Second
+	return time.Duration(max(cfg.Interval, configs.MinInterval)) * time.Second
 }
 
 // switchToBest выбирает лучший живой узел, применяет его и пишет в журнал
 // проверок смену хоста с кандидатами.
-func (s *XKeenServiceImpl) switchToBest(cfg models.Config) {
+func (s *XKeenServiceImpl) switchToBest(cfg configs.Config) {
 	candidates := s.livingCandidates()
 	if len(candidates) == 0 {
 		s.checks.Add(models.CheckEntry{Time: time.Now(), Kind: "switch", Error: "нет живых узлов"})
 		return
 	}
 	sort.SliceStable(candidates, func(i, j int) bool {
-		return intPtrVal(candidates[i].ExitPing) < intPtrVal(candidates[j].ExitPing)
+		return helpers.IntPtrVal(candidates[i].ExitPing) < helpers.IntPtrVal(candidates[j].ExitPing)
 	})
 	best := candidates[0]
 
