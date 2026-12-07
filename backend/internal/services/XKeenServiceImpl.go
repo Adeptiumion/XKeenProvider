@@ -256,14 +256,19 @@ func (s *XKeenServiceImpl) LoadSource(ctx context.Context, source string) error 
 	return nil
 }
 
-// Refresh — лёгкий повторный пинг известных реальных адресов (без микроподключений).
+// Refresh перечитывает подписку и делает полный прогрев (как Load).
 func (s *XKeenServiceImpl) Refresh(ctx context.Context) error {
-	nodes := s.snapshot()
-	if len(nodes) == 0 {
-		return fmt.Errorf("нет узлов")
+	cfg, err := s.loadConfig()
+	if err != nil {
+		return err
 	}
-	s.reping(ctx, nodes)
-	s.setNodes(nodes)
+	if cfg.Source == "" {
+		return fmt.Errorf("источник не задан")
+	}
+	if err := s.reload(ctx, cfg.Source); err != nil {
+		return err
+	}
+	s.WarmUp(ctx)
 	return nil
 }
 
