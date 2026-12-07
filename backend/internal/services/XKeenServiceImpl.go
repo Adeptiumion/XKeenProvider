@@ -80,6 +80,7 @@ func NewXKeenService(
 
 // Start запускает фоновый прогрев и цикл авто-подбора до отмены ctx.
 func (s *XKeenServiceImpl) Start(ctx context.Context) {
+	s.ensureConfig()
 	s.loadCachedNodes(context.Background())
 	s.WarmUp(context.Background())
 	for {
@@ -93,6 +94,17 @@ func (s *XKeenServiceImpl) Start(ctx context.Context) {
 }
 
 // ------------------------- хранилище -----------------------------------
+
+// ensureConfig создаёт config.json со значениями по умолчанию (включая
+// версию приложения), если файла ещё нет.
+func (s *XKeenServiceImpl) ensureConfig() {
+	if _, err := os.Stat(s.configPath); err == nil {
+		return
+	}
+	if err := s.saveConfig(configs.NewConfig()); err != nil {
+		utils.Warn("не удалось создать config.json: " + err.Error())
+	}
+}
 
 func (s *XKeenServiceImpl) loadConfig() (configs.Config, error) {
 	data, err := os.ReadFile(s.configPath)
