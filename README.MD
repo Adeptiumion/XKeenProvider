@@ -31,7 +31,7 @@ backend/    Go-модуль (точка входа cmd/main.go → internal/app)
   pkg/
     interfaces/   контракты (DI для тестирования)
     utils/        логгер (zap), http-хелперы, путь приложения
-frontend/   статика (html/css/js, модули ES по слоям)
+frontend/   статика (html/css/js, скрипты по слоям)
 build.sh    сборка дистрибутива в dist/
 auto.sh     установка/запуск на роутере
 ```
