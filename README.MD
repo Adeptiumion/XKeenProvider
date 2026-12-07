@@ -40,10 +40,12 @@ auto.sh     установка/запуск на роутере
 
 ## Аутентификация
 
-JWT-токены (библиотека `github.com/golang-jwt/jwt/v5`): `access` (15 мин) и
-`refresh` (30 дней). Пользователь хранится в `users.json` в зашифрованном виде
-(AES-256-GCM, ключ в `secret.key`), пароль — соль + SHA-256. Токены лежат в
-`localStorage` — повторно логиниться не нужно.
+JWT-токены (библиотека `github.com/golang-jwt/jwt/v5`): `access` и `refresh`.
+Время жизни токенов настраивается в `auth.json` (секунды): `access_ttl` (по умолчанию
+900 = 15 мин) и `refresh_ttl` (по умолчанию 2592000 = 30 дней). Пользователь
+хранится в `users.json` в зашифрованном виде (AES-256-GCM, ключ в `secret.key`),
+пароль — соль + SHA-256. Токены лежат в `localStorage` — повторно логиниться
+не нужно.
 
 Публичные эндпоинты: `GET /api/version`, `GET /api/auth/status`,
 `POST /api/auth/setup`, `POST /api/auth/login`, `POST /api/auth/refresh`.
@@ -79,8 +81,8 @@ sh /opt/etc/xkeen-provider/auto.sh restart  # перезапуск
 sh /opt/etc/xkeen-provider/auto.sh status   # состояние
 ```
 
-Порт `8090`. `config.json`, `subscription.json`, `users.json` и `secret.key`
-создаются автоматически при первом запуске.
+Порт `8090`. `config.json`, `subscription.json`, `auth.json`, `users.json` и
+`secret.key` создаются автоматически при первом запуске.
 
 ## Тесты
 

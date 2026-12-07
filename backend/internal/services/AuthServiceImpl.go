@@ -15,18 +15,16 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 
+	"xkeen-provider/internal/configs"
 	"xkeen-provider/internal/models"
 	"xkeen-provider/internal/services/authmixer"
 )
 
-// Срок жизни токенов.
-const (
-	accessTTL  = 15 * time.Minute
-	refreshTTL = 30 * 24 * time.Hour
-)
-
 // usersFileName — файл с учётными данными пользователя.
 const usersFileName = "users.json"
+
+// authCfgFileName — файл с настройками аутентификации (время жизни токенов).
+const authCfgFileName = "auth.json"
 
 // saltBytes — длина соли пароля в байтах.
 const saltBytes = 8
@@ -53,13 +51,16 @@ type AuthServiceImpl struct {
 	mu     sync.RWMutex
 }
 
-// NewAuthService создаёт сервис аутентификации и готовит ключ шифрования.
+// NewAuthService создаёт сервис аутентификации, готовит ключ шифрования и
+// создаёт auth.json, если его ещё нет.
 func NewAuthService(dir string) (*AuthServiceImpl, error) {
 	secret, err := authmixer.LoadSecret(dir)
 	if err != nil {
 		return nil, err
 	}
-	return &AuthServiceImpl{dir: dir, secret: secret}, nil
+	s := &AuthServiceImpl{dir: dir, secret: secret}
+	s.ensureAuthCfg()
+	return s, nil
 }
 
 // Configured сообщает, задан ли уже пользователь панели.
@@ -145,11 +146,12 @@ func (s *AuthServiceImpl) VerifyAccess(_ context.Context, token string) (string,
 
 // issueTokens выпускает пару access/refresh для пользователя.
 func (s *AuthServiceImpl) issueTokens(username string) (models.Tokens, error) {
-	access, err := s.issue(username, "access", accessTTL)
+	cfg := s.loadAuthCfg()
+	access, err := s.issue(username, "access", cfg.AccessDuration())
 	if err != nil {
 		return models.Tokens{}, err
 	}
-	refresh, err := s.issue(username, "refresh", refreshTTL)
+	refresh, err := s.issue(username, "refresh", cfg.RefreshDuration())
 	if err != nil {
 		return models.Tokens{}, err
 	}
@@ -187,6 +189,36 @@ func (s *AuthServiceImpl) parse(tokenStr string) (*claims, error) {
 		return nil, errors.New("невалидный токен")
 	}
 	return c, nil
+}
+
+// ensureAuthCfg создаёт auth.json со значениями по умолчанию, если его ещё нет.
+func (s *AuthServiceImpl) ensureAuthCfg() {
+	path := filepath.Join(s.dir, authCfgFileName)
+	if _, err := os.Stat(path); err == nil {
+		return
+	}
+	data, err := json.MarshalIndent(configs.NewAuthCfg(), "", "  ")
+	if err != nil {
+		return
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		return
+	}
+	_ = os.Rename(tmp, path)
+}
+
+// loadAuthCfg читает auth.json; при ошибке возвращает значения по умолчанию.
+func (s *AuthServiceImpl) loadAuthCfg() configs.AuthCfg {
+	data, err := os.ReadFile(filepath.Join(s.dir, authCfgFileName))
+	if err != nil {
+		return configs.NewAuthCfg()
+	}
+	var cfg configs.AuthCfg
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		return configs.NewAuthCfg()
+	}
+	return cfg
 }
 
 // load читает запись пользователя; ошибка — если файла нет или он битый.
