@@ -22,7 +22,7 @@
         if (query) items = items.filter(x =>
             x.node.name.toLowerCase().includes(query) ||
             x.node.host.includes(query) ||
-            (x.node.ip || "").includes(query) ||
+            (x.node.exit_ip || "").includes(query) ||
             (x.node.country || "").toLowerCase().includes(query));
         items.sort((a, b) => sortMode === "name"
             ? a.node.name.localeCompare(b.node.name)
@@ -44,7 +44,9 @@
             const dead = node.checked && node.ping == null;
             const color = dead ? "r" : App.pingClass(ms);
             const signal = (dead || ms == null) ? 0 : ms < 80 ? 4 : ms < 160 ? 3 : ms < 300 ? 2 : 1;
-            const addr = `${App.esc(node.ip || node.host)}:${node.port}`;
+            const addr = node.exit_ip
+                ? `→ <b>${App.esc(node.exit_ip)}</b><span class="via">${App.esc(node.host)}:${node.port}</span>`
+                : `${App.esc(node.host)}:${node.port}`;
             return `<div class="nrow ${node.key === App.S.active ? "act" : ""}">
             <span class="rank ${index < 3 ? "b" : ""}">${String(index + 1).padStart(2, "0")}</span>
             <span class="nm">${App.flagHtml(node.country)}<span>${App.esc(node.name)}</span></span>
@@ -117,10 +119,18 @@
     async function setSource() {
         const value = App.el("source").value.trim();
         if (!value) return App.toast("Paste a link", true);
+        const btn = document.getElementById("loadBtn");
+        btn.classList.add("loading");
+        btn.disabled = true;
         App.toast("Loading…");
-        const res = await App.api.source(value);
-        App.toast(res.body.err_msg || "Done", !!res.body.err_msg);
-        await boot();
+        try {
+            const res = await App.api.source(value);
+            App.toast(res.body.err_msg || "Done", !!res.body.err_msg);
+            await boot();
+        } finally {
+            btn.classList.remove("loading");
+            btn.disabled = false;
+        }
     }
 
     async function refresh() {
@@ -179,6 +189,13 @@
         document.getElementById("powerBtn").addEventListener("click", togglePower);
         document.getElementById("pathBtn").addEventListener("click", openSetup);
         document.getElementById("savePathBtn").addEventListener("click", savePath);
+        document.getElementById("sourceEye").addEventListener("click", () => {
+            const input = App.el("source");
+            const btn = document.getElementById("sourceEye");
+            const show = input.type === "password";
+            input.type = show ? "text" : "password";
+            btn.textContent = show ? "🙈" : "👁";
+        });
 
         // Делегирование кликов по строкам узлов.
         App.el("rows").addEventListener("click", e => {

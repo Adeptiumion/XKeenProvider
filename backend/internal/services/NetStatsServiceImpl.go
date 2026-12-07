@@ -2,9 +2,13 @@ package services
 
 import (
 	"context"
-	"net"
-	"strconv"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"sync"
+	"time"
 
 	"xkeen-provider/internal/models"
 	"xkeen-provider/internal/services/helpers"
@@ -12,75 +16,125 @@ import (
 	"xkeen-provider/pkg/utils"
 )
 
-// NetStatsServiceImpl — измеряет пинг и реальные адреса VPN-серверов.
-//
-// Реальный IP определяется реальным TCP-соединением (getpeername), а пинг —
-// простым ICMP-пингом (как `ping` в консоли) до этого адреса.
+// exitIPTimeout — таймаут микроподключения.
+const exitIPTimeout = 10 * time.Second
+
+// NetStatsServiceImpl — определяет реальный адрес узла микроподключением и
+// измеряет до него простой ICMP-пинг с роутера.
 type NetStatsServiceImpl struct {
-	dial func(ctx context.Context, network, addr string) (net.Conn, error)
-	run  func(ctx context.Context, name string, args ...string) ([]byte, error)
+	binary string
+	run    func(ctx context.Context, name string, args ...string) ([]byte, error)
+	probe  func(ctx context.Context, outbound models.Outbound) (string, error)
 }
 
 // NewNetStatsService создаёт сервис измерений.
 func NewNetStatsService() *NetStatsServiceImpl {
-	return &NetStatsServiceImpl{
-		dial: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			var d net.Dialer
-			return d.DialContext(ctx, network, addr)
-		},
-		run: helpers.RunCommand,
+	s := &NetStatsServiceImpl{
+		binary: helpers.FindXray(),
+		run:    helpers.RunCommand,
 	}
+	s.probe = s.probeExitIP
+	return s
 }
 
-// PingMany измеряет реальный IP и ICMP-пинг для списка узлов параллельно.
-func (s *NetStatsServiceImpl) PingMany(ctx context.Context, nodes []models.Node) []models.NetStat {
-	utils.Info("пинг: " + helpers.Itoa(len(nodes)) + " узлов параллельно")
+// CheckMany определяет реальный адрес и пинг для списка узлов параллельно.
+func (s *NetStatsServiceImpl) CheckMany(ctx context.Context, nodes []models.Node) []models.NetStat {
+	utils.Info("проверка: " + helpers.Itoa(len(nodes)) + " узлов параллельно")
 	stats := make([]models.NetStat, len(nodes))
 	var wg sync.WaitGroup
 	for i := range nodes {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			stats[i] = s.pingNode(ctx, nodes[i])
+			stats[i], _ = s.check(ctx, nodes[i])
 		}(i)
 	}
 	wg.Wait()
 	return stats
 }
 
-// pingNode — реальный IP (TCP-соединение) + простой ICMP-пинг.
-func (s *NetStatsServiceImpl) pingNode(ctx context.Context, node models.Node) models.NetStat {
-	ip := s.realIP(ctx, node)
-	if ip == "" {
-		utils.Warn("пинг " + node.Name + ": не удалось определить реальный IP")
-		return models.NetStat{}
-	}
-
-	out, err := s.run(ctx, "ping", "-c", "1", "-W", "2", ip)
+// check — один узел: микроподключение → реальный адрес, затем ICMP-пинг до него.
+func (s *NetStatsServiceImpl) check(ctx context.Context, node models.Node) (models.NetStat, error) {
+	exitIP, err := s.probe(ctx, node.Outbound)
 	if err != nil {
-		utils.Warn("пинг " + node.Name + ": " + ip + " не отвечает")
-		return models.NetStat{RealIP: ip}
+		return models.NetStat{}, err
+	}
+	if exitIP == "" {
+		return models.NetStat{}, fmt.Errorf("реальный адрес не получен — узел не пропускает трафик")
 	}
 
-	ms, ok := probe.ParsePingMS(string(out))
-	if !ok {
-		utils.Warn("пинг " + node.Name + ": " + ip + " не отвечает")
-		return models.NetStat{RealIP: ip}
+	st := models.NetStat{RealIP: exitIP}
+	if ms, err := s.ping(ctx, exitIP); err == nil {
+		st.Ping = helpers.IntPtr(ms)
 	}
-	utils.Info("пинг " + node.Name + ": " + ip + " за " + helpers.Itoa(ms) + "мс")
-	return models.NetStat{RealIP: ip, Ping: helpers.IntPtr(ms)}
+	return st, nil
 }
 
-// realIP возвращает реальный IP сервера через TCP-соединение (getpeername).
-// Если соединение не удалось — запасной вариант: разрешение DNS.
-func (s *NetStatsServiceImpl) realIP(ctx context.Context, node models.Node) string {
-	conn, err := s.dial(ctx, "tcp", net.JoinHostPort(node.Host, strconv.Itoa(node.Port)))
+// ping — простой ICMP-пинг до заданного IP (как ping в консоли).
+func (s *NetStatsServiceImpl) ping(ctx context.Context, ip string) (int, error) {
+	out, err := s.run(ctx, "ping", "-c", "1", "-W", "2", ip)
 	if err != nil {
-		return probe.ResolveIP(node.Host)
+		utils.Warn("пинг " + ip + ": не отвечает")
+		return 0, err
 	}
-	defer conn.Close()
-	if ip := probe.RemoteIP(conn); ip != "" {
-		return ip
+	ms, ok := probe.ParsePingMS(string(out))
+	if !ok {
+		utils.Warn("пинг " + ip + ": не отвечает")
+		return 0, fmt.Errorf("нет ответа")
 	}
-	return probe.ResolveIP(node.Host)
+	utils.Info("пинг " + ip + ": " + helpers.Itoa(ms) + "мс")
+	return ms, nil
+}
+
+// probeExitIP — микроподключение: временный Xray + SOCKS + HTTPS до ipify.
+//
+// Возвращает реальный (выходной) адрес узла. Основной xkeen не трогается.
+func (s *NetStatsServiceImpl) probeExitIP(ctx context.Context, outbound models.Outbound) (string, error) {
+	port := probe.FreePort()
+	cfgPath := filepath.Join(os.TempDir(), fmt.Sprintf("xkprovider-exitip-%d-%d.json", os.Getpid(), port))
+	payload := map[string]any{
+		"log": map[string]any{"loglevel": "error"},
+		"inbounds": []any{map[string]any{
+			"tag":      "socks-in",
+			"listen":   "127.0.0.1",
+			"port":     port,
+			"protocol": "socks",
+			"settings": map[string]any{"auth": "noauth", "udp": false},
+		}},
+		"outbounds": []any{outbound},
+	}
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(cfgPath, data, 0o600); err != nil {
+		return "", err
+	}
+
+	cmd := exec.CommandContext(ctx, s.binary, "run", "-c", cfgPath)
+	if err := cmd.Start(); err != nil {
+		_ = os.Remove(cfgPath)
+		return "", err
+	}
+	defer func() {
+		if cmd.Process != nil {
+			_ = cmd.Process.Kill()
+			_, _ = cmd.Process.Wait() // reaping, чтобы не оставались зомби-xray
+		}
+		_ = os.Remove(cfgPath)
+	}()
+
+	if !probe.WaitPort(ctx, port, 3*time.Second) {
+		return "", fmt.Errorf("временный Xray не поднял SOCKS-порт")
+	}
+
+	ip, err := probe.FetchExitIP(port, exitIPTimeout)
+	if err != nil {
+		return "", err
+	}
+	if ip == "" {
+		return "", fmt.Errorf("выходной IP не получен")
+	}
+	utils.Info("реальный адрес: " + ip)
+	return ip, nil
 }

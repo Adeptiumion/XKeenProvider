@@ -299,11 +299,11 @@ func (s *XKeenServiceImpl) fetchRaw(ctx context.Context, source string) (string,
 	return source, nil
 }
 
-// assignPings раскладывает результаты пингов по узлам.
+// assignPings определяет реальный адрес и пинг узлов (микроподключение + ICMP).
 func (s *XKeenServiceImpl) assignPings(ctx context.Context, nodes []models.Node) {
-	stats := s.netStats.PingMany(ctx, nodes)
+	stats := s.netStats.CheckMany(ctx, nodes)
 	for i := range nodes {
-		nodes[i].IP = stats[i].RealIP
+		nodes[i].ExitIP = stats[i].RealIP
 		nodes[i].Ping = stats[i].Ping
 	}
 }
@@ -332,21 +332,24 @@ func (s *XKeenServiceImpl) CheckExitIP(ctx context.Context, index int) error {
 	return nil
 }
 
-// pingNode пингует один узел и мутирует его.
+// pingNode проверяет один узел (микроподключение + пинг) и мутирует его.
 func (s *XKeenServiceImpl) pingNode(ctx context.Context, node *models.Node) error {
 	node.Checked = true
-	stats := s.netStats.PingMany(ctx, []models.Node{*node})
+	stats := s.netStats.CheckMany(ctx, []models.Node{*node})
 	st := stats[0]
-	node.IP = st.RealIP
+	node.ExitIP = st.RealIP
 	node.Ping = st.Ping
+	if st.RealIP == "" {
+		return fmt.Errorf("реальный адрес не получен")
+	}
 	if st.Ping == nil {
-		return fmt.Errorf("узел не отвечает: %s", node.Host)
+		return fmt.Errorf("реальный адрес не отвечает: %s", st.RealIP)
 	}
 	return nil
 }
 
-// WarmUp — полный прогрев: параллельный пинг всех узлов одной горутинной
-// пачкой (PingMany внутри уже распараллелен).
+// WarmUp — полный прогрев: микроподключение + пинг всех узлов параллельно
+// одной горутинной пачкой (CheckMany внутри уже распараллелен).
 func (s *XKeenServiceImpl) WarmUp(ctx context.Context) {
 	if !s.warmMu.TryLock() {
 		return // уже идёт
@@ -362,12 +365,12 @@ func (s *XKeenServiceImpl) WarmUp(ctx context.Context) {
 	}
 	utils.Info("warm-up начат: " + helpers.Itoa(len(nodes)) + " узлов")
 
-	stats := s.netStats.PingMany(ctx, nodes) // параллельно по узлам
+	stats := s.netStats.CheckMany(ctx, nodes) // параллельно по узлам
 
 	results := make([]models.WarmupResult, len(nodes))
 	alive := 0
 	for i := range nodes {
-		nodes[i].IP = stats[i].RealIP
+		nodes[i].ExitIP = stats[i].RealIP
 		nodes[i].Ping = stats[i].Ping
 		nodes[i].Checked = true
 		ok := stats[i].Ping != nil
@@ -595,7 +598,7 @@ func (s *XKeenServiceImpl) actualActive(cfg configs.Config) string {
 			}
 		}
 		for _, n := range s.snapshot() {
-			if n.Port == port && host == n.IP {
+			if n.Port == port && host == n.ExitIP {
 				return n.Key
 			}
 		}
@@ -664,7 +667,7 @@ func (s *XKeenServiceImpl) switchToBest(cfg configs.Config) {
 
 	cs := make([]models.Candidate, 0, len(candidates))
 	for _, n := range candidates {
-		cs = append(cs, models.Candidate{Name: n.Name, Host: n.Host, IP: n.IP, Ping: n.Ping})
+		cs = append(cs, models.Candidate{Name: n.Name, Host: n.Host, IP: n.ExitIP, Ping: n.Ping})
 	}
 
 	if best.Key == s.actualActive(cfg) {

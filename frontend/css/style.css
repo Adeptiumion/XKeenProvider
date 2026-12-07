@@ -300,3 +300,17 @@ button.pri:hover { box-shadow: 0 0 36px rgba(0, 255, 163, .7), 0 0 72px rgba(0, 
 .jbadge.ok { text-shadow: 0 0 8px rgba(0, 255, 163, .7); }
 .jbadge.s { text-shadow: 0 0 8px rgba(0, 217, 255, .7); }
 .jbadge.bad { text-shadow: 0 0 8px rgba(255, 45, 120, .7); }
+
+/* поле источника (скрыто, как пароль) */
+.srcwrap { position: relative; flex: 1; min-width: 240px; }
+.srcwrap input { width: 100%; padding-right: 44px; }
+.srcwrap .eye { position: absolute; top: 50%; right: 8px; transform: translateY(-50%); }
+
+/* анимация загрузки на кнопке */
+button.loading { color: transparent !important; pointer-events: none; position: relative; }
+button.loading::after {
+    content: ""; position: absolute; top: 50%; left: 50%;
+    width: 14px; height: 14px; margin: -7px 0 0 -7px;
+    border: 2px solid rgba(0, 255, 163, .3); border-top-color: #00ffa3;
+    border-radius: 50%; animation: spin 1s linear infinite;
+}

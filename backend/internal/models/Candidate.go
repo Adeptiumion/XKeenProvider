@@ -6,7 +6,7 @@ type Candidate struct {
 	Name string `json:"name"`
 	// Host — адрес узла.
 	Host string `json:"host"`
-	// IP — фактический IP сервера.
+	// IP — реальный (выходной) адрес узла.
 	IP string `json:"ip"`
 	// Ping — ICMP-пинг, мс.
 	Ping *int `json:"ping"`

@@ -32,7 +32,10 @@
     <section class="panel">
         <label class="lbl">Source · subscription URL or vless:// link</label>
         <div class="row">
-            <input id="source" placeholder="https://sub.example.com/sub/TOKEN  or  vless://..." autocomplete="off" spellcheck="false">
+            <div class="srcwrap">
+                <input id="source" type="password" placeholder="https://sub.example.com/sub/TOKEN  or  vless://..." autocomplete="off" spellcheck="false">
+                <button type="button" class="eye" id="sourceEye" title="Show link">👁</button>
+            </div>
             <button class="pri" id="loadBtn">Load</button>
             <button id="pathBtn">⚙ Path</button>
         </div>

@@ -6,11 +6,10 @@ import (
 	"xkeen-provider/internal/models"
 )
 
-// NetStatsService измеряет пинг VPN-серверов простым ICMP-пингом (как ping
-// в консоли) с роутера до реального адреса сервера.
+// NetStatsService определяет реальный адрес VPN-сервера микроподключением и
+// измеряет до него ICMP-пинг с роутера.
 type NetStatsService interface {
-	// PingMany измеряет пинг и фактический IP для списка узлов.
-	//
-	// Проверки выполняются параллельно: по одной горутине на узел.
-	PingMany(ctx context.Context, nodes []models.Node) []models.NetStat
+	// CheckMany проверяет список узлов параллельно: для каждого определяет
+	// реальный (выходной) адрес микроподключением и пингует его.
+	CheckMany(ctx context.Context, nodes []models.Node) []models.NetStat
 }

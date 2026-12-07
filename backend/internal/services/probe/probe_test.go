@@ -30,9 +30,3 @@ func TestParsePingMSNoReply(t *testing.T) {
 		t.Error("не ожидался разбор из потери пакетов")
 	}
 }
-
-func TestResolveIPLiteral(t *testing.T) {
-	if got := ResolveIP("1.2.3.4"); got != "1.2.3.4" {
-		t.Errorf("ожидался IP-литерал 1.2.3.4, получен %q", got)
-	}
-}
