@@ -13,29 +13,27 @@
 ```
 backend/    Go-модуль (точка входа cmd/main.go)
   internal/
-    version/   версия приложения и поддерживаемая версия Xray
-    model/     сущности (Node, Outbound, Config, Subscription, State, журналы)
-    store/     config.json и subscription.json
-    auth/      JWT (access/refresh) + зашифрованное хранение пользователя
-    convert/   разбор vless-ссылок и подписок (base64/plain/JSON)
-    fetch/     загрузка подписки по HTTP (User-Agent v2rayNG)
-    netstat/   TCP-пинг и микроподключения (exit IP)
-    xray/      работа с xray/xkeen, определение версии, 04_outbounds.json
-    service/   оркестратор + журналы проверок и прогревов
-    api/       HTTP-обработчики, JWT-middleware, раздача статики
+    models/       сущности (Node, Config, Subscription, Outbound, State, журналы, ...)
+    components/   конвертеры ссылок/подписок, HttpFetcher
+    services/     детектор версии, конвертер, XKeen, NetStats, Auth
+    middlewares/  CorsMiddleware, AuthMiddleware
+    handlers/     AuthHandler, NetStatHandler, XKeenHandler, LogHandler, JournalHandler
   pkg/
-    logger/    zap-логгер (консоль + файл, ротация)
+    interfaces/   контракты (DI для тестирования)
+    utils/        логгер (zap), http-хелперы, путь приложения
 frontend/   статика (html/css/js, модули ES по слоям: api/state/ui/logs/...)
 build.sh    сборка дистрибутива в dist/
 auto.sh     установка/запуск на роутере
 ```
 
+Конвенция имён: **CamelCase-файл = структура**, **snake_case-файл = функции**.
+
 ## Аутентификация
 
-JWT-токены: `access` (15 мин) и `refresh` (30 дней). Пользователь хранится в
-`users.json` в зашифрованном виде (AES-256-GCM, ключ в `secret.key`), пароль —
-соль + SHA-256. После первого входа токены лежат в `localStorage` — повторно
-логиниться не нужно.
+JWT-токены (библиотека `github.com/golang-jwt/jwt/v5`): `access` (15 мин) и
+`refresh` (30 дней). Пользователь хранится в `users.json` в зашифрованном виде
+(AES-256-GCM, ключ в `secret.key`), пароль — соль + SHA-256. Токены лежат в
+`localStorage` — повторно логиниться не нужно.
 
 Публичные эндпоинты: `GET /api/version`, `GET /api/auth/status`,
 `POST /api/auth/setup`, `POST /api/auth/login`, `POST /api/auth/refresh`.
