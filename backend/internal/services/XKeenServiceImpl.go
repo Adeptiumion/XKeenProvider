@@ -82,6 +82,7 @@ func NewXKeenService(
 func (s *XKeenServiceImpl) Start(ctx context.Context) {
 	s.ensureConfig()
 	s.loadCachedNodes(context.Background())
+	s.restoreProxy(context.Background())
 	s.WarmUp(context.Background())
 	for {
 		select {
@@ -90,6 +91,17 @@ func (s *XKeenServiceImpl) Start(ctx context.Context) {
 		case <-time.After(s.autoDelay()):
 			s.AutoTick(context.Background())
 		}
+	}
+}
+
+// restoreProxy поднимает прокси при старте, если он был включён до перезапуска.
+func (s *XKeenServiceImpl) restoreProxy(ctx context.Context) {
+	cfg, err := s.loadConfig()
+	if err != nil || !cfg.Enabled {
+		return
+	}
+	if err := s.Enable(ctx); err != nil {
+		utils.Warn("не удалось восстановить прокси при старте: " + err.Error())
 	}
 }
 
