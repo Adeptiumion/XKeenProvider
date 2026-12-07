@@ -91,10 +91,10 @@ func IndexByKey(nodes []models.Node, key string) int {
 	return -1
 }
 
-// ErrString возвращает текст ошибки или пустую строку для nil.
-func ErrString(err error) string {
-	if err == nil {
-		return ""
+// PingError возвращает текст ошибки пинга или пустую строку.
+func PingError(ping *int) string {
+	if ping == nil {
+		return "узел не отвечает"
 	}
-	return err.Error()
+	return ""
 }

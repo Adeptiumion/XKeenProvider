@@ -333,7 +333,8 @@ func (s *XKeenServiceImpl) pingNode(ctx context.Context, node *models.Node) erro
 	return nil
 }
 
-// WarmUp — полный прогрев: пинг через каждый узел.
+// WarmUp — полный прогрев: параллельный пинг всех узлов одной горутинной
+// пачкой (PingMany внутри уже распараллелен).
 func (s *XKeenServiceImpl) WarmUp(ctx context.Context) {
 	if !s.warmMu.TryLock() {
 		return // уже идёт
@@ -349,21 +350,26 @@ func (s *XKeenServiceImpl) WarmUp(ctx context.Context) {
 	}
 	utils.Info("warm-up начат: " + helpers.Itoa(len(nodes)) + " узлов")
 
-	results := make([]models.WarmupResult, 0, len(nodes))
+	stats := s.netStats.PingMany(ctx, nodes) // параллельно по узлам
+
+	results := make([]models.WarmupResult, len(nodes))
 	alive := 0
 	for i := range nodes {
-		err := s.pingNode(ctx, &nodes[i])
-		if err == nil {
+		nodes[i].IP = stats[i].RealIP
+		nodes[i].Ping = stats[i].Ping
+		nodes[i].Checked = true
+		ok := stats[i].Ping != nil
+		if ok {
 			alive++
 		}
-		results = append(results, models.WarmupResult{
+		results[i] = models.WarmupResult{
 			Node:  nodes[i].Name,
-			OK:    err == nil,
-			Ping:  nodes[i].Ping,
-			Error: helpers.ErrString(err),
-		})
-		s.setNodes(nodes) // инкрементально, чтобы UI видел прогресс
+			OK:    ok,
+			Ping:  stats[i].Ping,
+			Error: helpers.PingError(stats[i].Ping),
+		}
 	}
+	s.setNodes(nodes)
 	s.warmups.Add(models.WarmupEntry{
 		Time:    time.Now(),
 		Total:   len(nodes),
