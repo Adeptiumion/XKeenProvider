@@ -65,13 +65,13 @@ sh build.sh            # архитектура определится сама 
 sh build.sh mipsle     # явно: mipsle | mips | arm | arm64
 ```
 
-В `dist/` окажется: `xkprovider` (бинарник), `frontend/` (веб), `auto.sh`.
+В `dist/` окажется: `xkprovider-1.26.6.27` (бинарник), `frontend/` (веб), `auto.sh`.
 Содержимое `dist/` целиком копируется на роутер в `/opt/etc/xkeen-provider/`.
 
 Бинарник принимает флаг версии (читает `config.json`):
 
 ```sh
-xkprovider -version    # XK Provider 1.26.6.27
+xkprovider-1.26.6.27 -version    # XK Provider 1.26.6.27
 ```
 
 ## Запуск на роутере

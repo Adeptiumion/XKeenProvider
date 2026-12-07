@@ -1,4 +1,5 @@
 .idea
 dist
 backend/xkprovider
+backend/xkprovider-*
 backend/*.exe

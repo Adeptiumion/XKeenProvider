@@ -17,6 +17,9 @@ LOG=/opt/var/log/xkprovider.log   # лог backend
 PID=/opt/var/run/xkprovider.pid   # PID-файл
 PORT=8090                         # порт веб-интерфейса
 
+# Бинарник с версией в имени (xkprovider-<версия>).
+BIN=$(ls -1t "$BASE"/xkprovider-* 2>/dev/null | head -1)
+
 mkdir -p /opt/var/log /opt/var/run
 
 # --- жив ли сервис ------------------------------------------------------------
@@ -37,12 +40,12 @@ start_service() {
         return 0
     fi
 
-    [ -f "$BASE/xkprovider" ] || { echo "ERROR: missing $BASE/xkprovider"; exit 1; }
+    [ -n "$BIN" ] || { echo "ERROR: missing $BASE/xkprovider-* (binary)"; exit 1; }
     [ -d "$BASE/frontend" ] || echo "WARNING: missing $BASE/frontend"
 
     rm -f "$PID"
-    chmod +x "$BASE/xkprovider"
-    nohup env XKPROVIDER_HOME="$BASE" XKPROVIDER_LOG="$LOG" "$BASE/xkprovider" >/dev/null 2>&1 &
+    chmod +x "$BIN"
+    nohup env XKPROVIDER_HOME="$BASE" XKPROVIDER_LOG="$LOG" "$BIN" >/dev/null 2>&1 &
     echo $! > "$PID"
 
     # ждём до 10 секунд ответа API
@@ -79,9 +82,10 @@ ensure_init() {
     cat > /opt/etc/init.d/S99xkprovider <<'INIT'
 #!/bin/sh
 PID=/opt/var/run/xkprovider.pid
+BIN=$(ls -1t /opt/etc/xkeen-provider/xkprovider-* 2>/dev/null | head -1)
 case "$1" in
   start)
-    nohup env XKPROVIDER_HOME=/opt/etc/xkeen-provider XKPROVIDER_LOG=/opt/var/log/xkprovider.log /opt/etc/xkeen-provider/xkprovider >/dev/null 2>&1 &
+    [ -n "$BIN" ] && nohup env XKPROVIDER_HOME=/opt/etc/xkeen-provider XKPROVIDER_LOG=/opt/var/log/xkprovider.log "$BIN" >/dev/null 2>&1 &
     echo $! > "$PID"
     ;;
   stop)
