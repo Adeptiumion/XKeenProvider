@@ -26,7 +26,6 @@ function render() {
         x.node.name.toLowerCase().includes(query) ||
         x.node.host.includes(query) ||
         (x.node.ip || "").includes(query) ||
-        (x.node.exit_ip || "").includes(query) ||
         (x.node.country || "").toLowerCase().includes(query));
     items.sort((a, b) => sortMode === "name"
         ? a.node.name.localeCompare(b.node.name)
@@ -45,12 +44,10 @@ function render() {
 
     box.innerHTML = items.map(({ node, index }) => {
         const ms = msOf(node);
-        const dead = node.checked && !node.exit_ip;
+        const dead = node.checked && node.ping == null;
         const color = dead ? "r" : pingClass(ms);
         const signal = (dead || ms == null) ? 0 : ms < 80 ? 4 : ms < 160 ? 3 : ms < 300 ? 2 : 1;
-        const addr = node.exit_ip
-            ? `→ <b>${esc(node.exit_ip)}</b><span class="via">${esc(node.host)}:${node.port}</span>`
-            : `${esc(node.ip || node.host)}:${node.port}`;
+        const addr = `${esc(node.ip || node.host)}:${node.port}`;
         return `<div class="nrow ${node.key === S.active ? "act" : ""}">
         <span class="rank ${index < 3 ? "b" : ""}">${String(index + 1).padStart(2, "0")}</span>
         <span class="nm">${flagHtml(node.country)}<span>${esc(node.name)}</span></span>

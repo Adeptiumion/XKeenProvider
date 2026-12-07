@@ -71,7 +71,7 @@ function renderChecks(checks) {
             body = `<div class="jcands">${c.candidates.map(cn =>
                 `<div class="jcand"><span>${esc(cn.name)}</span>
                  <span class="mut">${esc(cn.host)}${cn.ip ? " → " + esc(cn.ip) : ""}</span>
-                 <span>tcp ${cn.ping ?? "—"}ms / exit ${cn.exit ?? "—"}ms</span></div>`).join("")}</div>`;
+                 <span>ping ${cn.ping ?? "—"}ms</span></div>`).join("")}</div>`;
             body += `<div class="jchosen">chosen → <b>${esc(c.chosen || "—")}</b></div>`;
         }
         if (c.error) body += `<div class="jerr">${esc(c.error)}</div>`;
@@ -108,7 +108,6 @@ function renderWarmups(warmups) {
         const rows = (w.results || []).map(r =>
             `<div class="jrow"><span class="jbadge ${r.ok ? "ok" : "bad"}">${r.ok ? "OK" : "FAIL"}</span>
              <span class="jnode">${esc(r.node)}</span>
-             ${r.exit_ip ? `<span class="mut">→ ${esc(r.exit_ip)}</span>` : ""}
              <span class="jping">${r.ping != null ? r.ping + "ms" : "—"}</span>
              ${r.error ? `<span class="jerr">${esc(r.error)}</span>` : ""}</div>`).join("");
         return `<div class="jentry">

@@ -4,11 +4,9 @@ package models
 type WarmupResult struct {
 	// Node — имя узла.
 	Node string `json:"node"`
-	// OK — прошёл ли узел микроподключение.
+	// OK — ответил ли сервер на пинг.
 	OK bool `json:"ok"`
-	// ExitIP — выходной IP через узел.
-	ExitIP string `json:"exit_ip"`
-	// Ping — пинг через туннель, мс.
+	// Ping — ICMP-пинг, мс.
 	Ping *int `json:"ping"`
 	// Error — текст ошибки.
 	Error string `json:"error"`

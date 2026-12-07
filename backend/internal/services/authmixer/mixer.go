@@ -1,26 +1,28 @@
 // Package authmixer содержит функции шифрования учётных данных и хеширования
-// пароля («миксер»).
+// пароля. Шифрование — готовой библиотекой nacl/secretbox (XSalsa20-Poly1305).
 package authmixer
 
 import (
-	"crypto/aes"
-	"crypto/cipher"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
+
+	"golang.org/x/crypto/nacl/secretbox"
 )
 
 // SecretFileName — имя файла с ключом шифрования (и подписи JWT).
 const SecretFileName = "secret.key"
 
-// secretBytes — размер ключа AES-256, байт.
+// secretBytes — размер ключа, байт (для secretbox это всегда 32).
 const secretBytes = 32
+
+// nonceBytes — размер nonce для secretbox, байт.
+const nonceBytes = 24
 
 // LoadSecret возвращает ключ шифрования из secret.key; если файла нет —
 // генерирует новый случайный ключ и сохраняет его.
@@ -40,21 +42,17 @@ func LoadSecret(dir string) ([]byte, error) {
 	return key, nil
 }
 
-// Encrypt шифрует строку AES-256-GCM и возвращает base64(nonce + ciphertext).
+// Encrypt шифрует строку (secretbox) и возвращает base64(nonce + ciphertext).
 func Encrypt(key []byte, plain string) (string, error) {
-	block, err := aes.NewCipher(key)
-	if err != nil {
+	var secretKey [secretBytes]byte
+	copy(secretKey[:], key)
+
+	var nonce [nonceBytes]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
 		return "", err
 	}
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
-		return "", err
-	}
-	nonce := make([]byte, gcm.NonceSize())
-	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
-		return "", err
-	}
-	out := gcm.Seal(nonce, nonce, []byte(plain), nil)
+
+	out := secretbox.Seal(nonce[:], []byte(plain), &nonce, &secretKey)
 	return base64.StdEncoding.EncodeToString(out), nil
 }
 
@@ -64,21 +62,19 @@ func Decrypt(key []byte, encoded string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	block, err := aes.NewCipher(key)
-	if err != nil {
-		return "", err
-	}
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
-		return "", err
-	}
-	if len(data) < gcm.NonceSize() {
+	if len(data) < nonceBytes+secretbox.Overhead {
 		return "", errors.New("некорректные зашифрованные данные")
 	}
-	nonce, ciphertext := data[:gcm.NonceSize()], data[gcm.NonceSize():]
-	plain, err := gcm.Open(nil, nonce, ciphertext, nil)
-	if err != nil {
-		return "", err
+
+	var secretKey [secretBytes]byte
+	copy(secretKey[:], key)
+
+	var nonce [nonceBytes]byte
+	copy(nonce[:], data[:nonceBytes])
+
+	plain, ok := secretbox.Open(nil, data[nonceBytes:], &nonce, &secretKey)
+	if !ok {
+		return "", errors.New("не удалось расшифровать данные")
 	}
 	return string(plain), nil
 }

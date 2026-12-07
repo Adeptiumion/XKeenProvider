@@ -36,7 +36,7 @@ export function flagHtml(code) {
 }
 
 export const pingClass = p => p == null ? "" : p < 90 ? "g" : p < 220 ? "y" : "r";
-export const msOf = n => n.exit_ms != null ? n.exit_ms : (n.checked ? null : n.ping);
+export const msOf = n => n.ping;
 
 export function fmtTime(iso) {
     if (!iso) return "—";

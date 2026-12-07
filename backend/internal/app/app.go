@@ -56,7 +56,7 @@ func App() (http.Handler, *services.XKeenServiceImpl) {
 	subConverter := components.NewSubscriptionConverter()
 	vlessConverter := components.NewVlessConverter("")
 	converter := services.NewConverterService(subConverter, vlessConverter, "")
-	netStats := services.NewNetStatsService("")
+	netStats := services.NewNetStatsService()
 	fetcher := components.NewHttpFetcher(30 * time.Second)
 	xkeen := services.NewXKeenService(
 		filepath.Join(base, "config.json"),

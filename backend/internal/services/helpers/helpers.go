@@ -3,7 +3,6 @@ package helpers
 
 import (
 	"context"
-	"net"
 	"os"
 	"os/exec"
 	"strconv"
@@ -57,11 +56,6 @@ func FindXkeen() string {
 func FileExists(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && !info.IsDir()
-}
-
-// IsIP сообщает, является ли строка IP-литералом.
-func IsIP(value string) bool {
-	return net.ParseIP(value) != nil
 }
 
 // IsHTTPURL сообщает, является ли строка http(s)-URL.

@@ -16,15 +16,11 @@ type Node struct {
 	Outbound Outbound `json:"-"`
 	// Key — уникальный ключ host:port.
 	Key string `json:"key"`
-	// IP — фактический адрес после TCP-подключения.
+	// IP — фактический адрес после разрешения DNS.
 	IP string `json:"ip"`
-	// Ping — последний TCP-пинг в мс (nil — не измерен).
+	// Ping — последний ICMP-пинг в мс (nil — не измерен/не ответил).
 	Ping *int `json:"ping"`
-	// ExitIP — выходной IP через узел (микроподключение).
-	ExitIP string `json:"exit_ip"`
-	// ExitPing — пинг через туннель, мс (nil — не измерен).
-	ExitPing *int `json:"exit_ms"`
-	// Checked — микроподключение уже выполнялось.
+	// Checked — пинг уже выполнялся.
 	Checked bool `json:"checked"`
 }
 

@@ -1,17 +1,9 @@
 package models
 
-// NetStat — статистика VPN-сервера: реальный адрес и реальный пинг.
+// NetStat — статистика VPN-сервера: реальный адрес и простой пинг.
 type NetStat struct {
-	// RealIP — фактический IP-адрес, на который установилось TCP-соединение.
+	// RealIP — фактический IP-адрес сервера (после разрешения DNS).
 	RealIP string `json:"real_ip"`
-	// Ping — TCP-пинг в миллисекундах (nil, если узел не ответил).
+	// Ping — ICMP-пинг в миллисекундах (nil, если сервер не ответил).
 	Ping *int `json:"ping"`
-	// ExitIP — выходной IP, полученный микроподключением через узел.
-	ExitIP string `json:"exit_ip"`
-	// ExitPing — пинг через туннель (время микроподключения), мс.
-	ExitPing *int `json:"exit_ping"`
-	// Checked — микроподключение выполнялось.
-	Checked bool `json:"checked"`
-	// Err — ошибка измерения (если была).
-	Err error `json:"-"`
 }

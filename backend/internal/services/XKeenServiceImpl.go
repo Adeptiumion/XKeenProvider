@@ -260,7 +260,6 @@ func (s *XKeenServiceImpl) reload(ctx context.Context, source string) error {
 	if err != nil {
 		return err
 	}
-	s.carryOver(s.snapshot(), nodes)
 	s.assignPings(ctx, nodes)
 	cfg.Source = source
 	if err := s.saveConfig(cfg); err != nil {
@@ -288,7 +287,7 @@ func (s *XKeenServiceImpl) fetchRaw(ctx context.Context, source string) (string,
 	return source, nil
 }
 
-// assignPings раскладывает результаты TCP-проб по узлам.
+// assignPings раскладывает результаты пингов по узлам.
 func (s *XKeenServiceImpl) assignPings(ctx context.Context, nodes []models.Node) {
 	stats := s.netStats.PingMany(ctx, nodes)
 	for i := range nodes {
@@ -297,34 +296,9 @@ func (s *XKeenServiceImpl) assignPings(ctx context.Context, nodes []models.Node)
 	}
 }
 
-// carryOver переносит известные exit IP/пинг/checked на новые узлы.
-func (s *XKeenServiceImpl) carryOver(old, newNodes []models.Node) {
-	cache := make(map[string]struct {
-		ip      string
-		ping    *int
-		checked bool
-	})
-	for _, n := range old {
-		if n.Checked {
-			cache[n.Name] = struct {
-				ip      string
-				ping    *int
-				checked bool
-			}{ip: n.ExitIP, ping: n.ExitPing, checked: true}
-		}
-	}
-	for i := range newNodes {
-		if c, ok := cache[newNodes[i].Name]; ok {
-			newNodes[i].ExitIP = c.ip
-			newNodes[i].ExitPing = c.ping
-			newNodes[i].Checked = c.checked
-		}
-	}
-}
-
 // ------------------------- измерения ------------------------------------
 
-// Ping измеряет TCP-пинг и реальные адреса всех узлов.
+// Ping измеряет пинг и реальные адреса всех узлов.
 func (s *XKeenServiceImpl) Ping(ctx context.Context) error {
 	nodes := s.snapshot()
 	s.assignPings(ctx, nodes)
@@ -332,13 +306,13 @@ func (s *XKeenServiceImpl) Ping(ctx context.Context) error {
 	return nil
 }
 
-// CheckExitIP проверяет узел по индексу реальным микроподключением.
+// CheckExitIP проверяет узел по индексу простым пингом.
 func (s *XKeenServiceImpl) CheckExitIP(ctx context.Context, index int) error {
 	nodes := s.snapshot()
 	if index < 0 || index >= len(nodes) {
 		return fmt.Errorf("нет такого узла")
 	}
-	if err := s.probeExitIP(ctx, &nodes[index]); err != nil {
+	if err := s.pingNode(ctx, &nodes[index]); err != nil {
 		s.setNodes(nodes)
 		return err
 	}
@@ -346,21 +320,20 @@ func (s *XKeenServiceImpl) CheckExitIP(ctx context.Context, index int) error {
 	return nil
 }
 
-// probeExitIP проверяет один узел микроподключением и мутирует его.
-func (s *XKeenServiceImpl) probeExitIP(ctx context.Context, node *models.Node) error {
+// pingNode пингует один узел и мутирует его.
+func (s *XKeenServiceImpl) pingNode(ctx context.Context, node *models.Node) error {
 	node.Checked = true
-	stat, err := s.netStats.ProbeExitIP(ctx, node.Outbound)
-	if err != nil {
-		node.ExitIP = ""
-		node.ExitPing = nil
-		return err
+	stats := s.netStats.PingMany(ctx, []models.Node{*node})
+	st := stats[0]
+	node.IP = st.RealIP
+	node.Ping = st.Ping
+	if st.Ping == nil {
+		return fmt.Errorf("узел не отвечает: %s", node.Host)
 	}
-	node.ExitIP = stat.ExitIP
-	node.ExitPing = stat.ExitPing
 	return nil
 }
 
-// WarmUp — полный прогрев: микроподключение через каждый узел.
+// WarmUp — полный прогрев: пинг через каждый узел.
 func (s *XKeenServiceImpl) WarmUp(ctx context.Context) {
 	if !s.warmMu.TryLock() {
 		return // уже идёт
@@ -379,16 +352,15 @@ func (s *XKeenServiceImpl) WarmUp(ctx context.Context) {
 	results := make([]models.WarmupResult, 0, len(nodes))
 	alive := 0
 	for i := range nodes {
-		err := s.probeExitIP(ctx, &nodes[i])
+		err := s.pingNode(ctx, &nodes[i])
 		if err == nil {
 			alive++
 		}
 		results = append(results, models.WarmupResult{
-			Node:   nodes[i].Name,
-			OK:     err == nil,
-			ExitIP: nodes[i].ExitIP,
-			Ping:   nodes[i].ExitPing,
-			Error:  helpers.ErrString(err),
+			Node:  nodes[i].Name,
+			OK:    err == nil,
+			Ping:  nodes[i].Ping,
+			Error: helpers.ErrString(err),
 		})
 		s.setNodes(nodes) // инкрементально, чтобы UI видел прогресс
 	}
@@ -605,7 +577,7 @@ func (s *XKeenServiceImpl) actualActive(cfg configs.Config) string {
 			}
 		}
 		for _, n := range s.snapshot() {
-			if n.Port == port && (host == n.IP || host == n.ExitIP) {
+			if n.Port == port && host == n.IP {
 				return n.Key
 			}
 		}
@@ -632,17 +604,17 @@ func (s *XKeenServiceImpl) AutoTick(ctx context.Context) {
 		return
 	}
 
-	_ = s.probeExitIP(ctx, &nodes[idx])
+	_ = s.pingNode(ctx, &nodes[idx])
 	s.setNodes(nodes)
 
-	alive := nodes[idx].ExitPing != nil
+	alive := nodes[idx].Ping != nil
 	s.checks.Add(models.CheckEntry{
 		Time:  time.Now(),
 		Kind:  "check",
 		Node:  nodes[idx].Name,
 		Host:  nodes[idx].Host,
 		Alive: alive,
-		Ping:  nodes[idx].ExitPing,
+		Ping:  nodes[idx].Ping,
 	})
 	if alive {
 		return // жив — полный прогрев не нужен
@@ -668,13 +640,13 @@ func (s *XKeenServiceImpl) switchToBest(cfg configs.Config) {
 		return
 	}
 	sort.SliceStable(candidates, func(i, j int) bool {
-		return helpers.IntPtrVal(candidates[i].ExitPing) < helpers.IntPtrVal(candidates[j].ExitPing)
+		return helpers.IntPtrVal(candidates[i].Ping) < helpers.IntPtrVal(candidates[j].Ping)
 	})
 	best := candidates[0]
 
 	cs := make([]models.Candidate, 0, len(candidates))
 	for _, n := range candidates {
-		cs = append(cs, models.Candidate{Name: n.Name, Host: n.Host, IP: n.IP, Ping: n.Ping, Exit: n.ExitPing})
+		cs = append(cs, models.Candidate{Name: n.Name, Host: n.Host, IP: n.IP, Ping: n.Ping})
 	}
 
 	if best.Key == s.actualActive(cfg) {
@@ -702,7 +674,7 @@ func (s *XKeenServiceImpl) switchToBest(cfg configs.Config) {
 // livingCandidates возвращает живые узлы, пригодные для переключения
 // (сначала не-Россия, затем все живые).
 func (s *XKeenServiceImpl) livingCandidates() []models.Node {
-	alive := func(n models.Node) bool { return n.ExitPing != nil }
+	alive := func(n models.Node) bool { return n.Ping != nil }
 
 	var foreign []models.Node
 	var all []models.Node
