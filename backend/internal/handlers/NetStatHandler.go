@@ -38,6 +38,14 @@ func (h *NetStatHandler) ReadState() http.HandlerFunc {
 	}
 }
 
+// Progress отдаёт текущий процент выполнения (0-100) и подпись этапа.
+func (h *NetStatHandler) Progress() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		p, stage := h.service.Progress()
+		utils.SendJSON(w, http.StatusOK, map[string]any{"progress": p, "stage": stage})
+	}
+}
+
 // Ping измеряет TCP-пинг и реальные адреса всех узлов.
 func (h *NetStatHandler) Ping() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {

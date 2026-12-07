@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"sync"
 	"time"
 
 	"xkeen-provider/internal/models"
@@ -20,7 +19,7 @@ import (
 const exitIPTimeout = 10 * time.Second
 
 // NetStatsServiceImpl — определяет реальный (выходной) адрес узла микроподключением
-// и измеряет до него простой ICMP-пинг с роутера.
+// и измеряет до него ICMP-пинг с роутера.
 type NetStatsServiceImpl struct {
 	binary string
 	run    func(ctx context.Context, name string, args ...string) ([]byte, error)
@@ -37,44 +36,13 @@ func NewNetStatsService() *NetStatsServiceImpl {
 	return s
 }
 
-// CheckMany проверяет список узлов: микроподключения идут последовательно
-// (один временный xray за раз, чтобы не перегружать роутер), а ICMP-пинги —
-// параллельно горутинами.
-func (s *NetStatsServiceImpl) CheckMany(ctx context.Context, nodes []models.Node) []models.NetStat {
-	utils.Info("проверка: " + helpers.Itoa(len(nodes)) + " узлов")
-	stats := make([]models.NetStat, len(nodes))
-
-	// 1) Реальные адреса через микроподключение — последовательно.
-	for i := range nodes {
-		ip, err := s.probe(ctx, nodes[i].Outbound)
-		if err != nil {
-			utils.Warn("микроподключение " + nodes[i].Name + ": " + err.Error())
-			continue
-		}
-		stats[i].RealIP = ip
-		utils.Info("реальный адрес " + nodes[i].Name + ": " + ip)
-	}
-
-	// 2) ICMP-пинг до реальных адресов — параллельно.
-	var wg sync.WaitGroup
-	for i := range nodes {
-		if stats[i].RealIP == "" {
-			continue
-		}
-		wg.Add(1)
-		go func(i int) {
-			defer wg.Done()
-			if ms, err := s.ping(ctx, stats[i].RealIP); err == nil {
-				stats[i].Ping = helpers.IntPtr(ms)
-			}
-		}(i)
-	}
-	wg.Wait()
-	return stats
+// ProbeExitIP определяет реальный (выходной) адрес узла микроподключением.
+func (s *NetStatsServiceImpl) ProbeExitIP(ctx context.Context, outbound models.Outbound) (string, error) {
+	return s.probe(ctx, outbound)
 }
 
-// ping — простой ICMP-пинг до заданного IP (как ping в консоли).
-func (s *NetStatsServiceImpl) ping(ctx context.Context, ip string) (int, error) {
+// Ping измеряет ICMP-пинг до заданного IP (как ping в консоли).
+func (s *NetStatsServiceImpl) Ping(ctx context.Context, ip string) (int, error) {
 	out, err := s.run(ctx, "ping", "-c", "1", "-W", "2", ip)
 	if err != nil {
 		utils.Warn("пинг " + ip + ": не отвечает")
@@ -90,8 +58,6 @@ func (s *NetStatsServiceImpl) ping(ctx context.Context, ip string) (int, error) 
 }
 
 // probeExitIP — микроподключение: временный Xray + SOCKS + HTTPS до ipify.
-//
-// Возвращает реальный (выходной) адрес узла. Основной xkeen не трогается.
 func (s *NetStatsServiceImpl) probeExitIP(ctx context.Context, outbound models.Outbound) (string, error) {
 	port := probe.FreePort()
 	if port == 0 {
@@ -125,7 +91,7 @@ func (s *NetStatsServiceImpl) probeExitIP(ctx context.Context, outbound models.O
 	defer func() {
 		if cmd.Process != nil {
 			_ = cmd.Process.Kill()
-			_, _ = cmd.Process.Wait() // reaping, чтобы не оставались зомби-xray
+			_, _ = cmd.Process.Wait()
 		}
 		_ = os.Remove(cfgPath)
 	}()

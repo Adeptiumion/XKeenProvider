@@ -87,6 +87,7 @@ func App() (http.Handler, *services.XKeenServiceImpl) {
 	// Защищённые маршруты (JWT).
 	auth := middlewares.NewAuthMiddleware(authService)
 	mux.Handle("GET /api/state", auth.Protect(netStatHandler.ReadState()))
+	mux.Handle("GET /api/progress", auth.Protect(netStatHandler.Progress()))
 	mux.Handle("POST /api/ping", auth.Protect(netStatHandler.Ping()))
 	mux.Handle("POST /api/exitip", auth.Protect(netStatHandler.CheckExitIP()))
 	mux.Handle("POST /api/config", auth.Protect(xkeenHandler.Configure()))

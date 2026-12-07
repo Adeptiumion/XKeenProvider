@@ -28,10 +28,6 @@ type textFetcher interface {
 }
 
 // XKeenServiceImpl — сервис XKeen: управление прокси-ядром, подпиской и конфигом.
-//
-// Оркестратор приложения: использует SubscriptionConverter для извлечения
-// ссылок, ConverterService для конвертации в узлы, NetStatsService для
-// измерения пинга/адресов и XrayVersionDetectorService для определения ядра.
 type XKeenServiceImpl struct {
 	configPath       string
 	subscriptionPath string
@@ -49,6 +45,10 @@ type XKeenServiceImpl struct {
 	nodes   []models.Node
 	warmMu  sync.Mutex
 	warming atomic.Bool
+
+	progress atomic.Int32
+	stageMu  sync.RWMutex
+	stage    string
 
 	checks  *Journal[models.CheckEntry]
 	warmups *Journal[models.WarmupEntry]
@@ -105,10 +105,27 @@ func (s *XKeenServiceImpl) restoreProxy(ctx context.Context) {
 	}
 }
 
+// ------------------------- прогресс -------------------------------------
+
+// setProgress обновляет процент и подпись текущего прогресса.
+func (s *XKeenServiceImpl) setProgress(p int, stage string) {
+	s.progress.Store(int32(p))
+	s.stageMu.Lock()
+	s.stage = stage
+	s.stageMu.Unlock()
+}
+
+// Progress возвращает текущий процент прогресса (0-100) и подпись этапа.
+func (s *XKeenServiceImpl) Progress() (int, string) {
+	s.stageMu.RLock()
+	st := s.stage
+	s.stageMu.RUnlock()
+	return int(s.progress.Load()), st
+}
+
 // ------------------------- хранилище -----------------------------------
 
-// ensureConfig создаёт config.json со значениями по умолчанию (включая
-// версию приложения), если файла ещё нет.
+// ensureConfig создаёт config.json со значениями по умолчанию, если его нет.
 func (s *XKeenServiceImpl) ensureConfig() {
 	if _, err := os.Stat(s.configPath); err == nil {
 		return
@@ -226,7 +243,7 @@ func (s *XKeenServiceImpl) Configure(_ context.Context, path string) error {
 
 // ------------------------- подписка ------------------------------------
 
-// LoadSource принимает URL подписки или одиночную vless-ссылку.
+// LoadSource принимает URL подписки, загружает её и делает полный прогрев.
 func (s *XKeenServiceImpl) LoadSource(ctx context.Context, source string) error {
 	source = strings.TrimSpace(source)
 	if source == "" {
@@ -235,33 +252,29 @@ func (s *XKeenServiceImpl) LoadSource(ctx context.Context, source string) error 
 	if err := s.reload(ctx, source); err != nil {
 		return err
 	}
-	cfg, _ := s.loadConfig()
-	cfg.Active = ""
-	return s.saveConfig(cfg)
+	s.WarmUp(ctx)
+	return nil
 }
 
-// Refresh перечитывает подписку, обновляет узлы и запускает микроподключения.
+// Refresh — лёгкий повторный пинг известных реальных адресов (без микроподключений).
 func (s *XKeenServiceImpl) Refresh(ctx context.Context) error {
-	cfg, err := s.loadConfig()
-	if err != nil {
-		return err
+	nodes := s.snapshot()
+	if len(nodes) == 0 {
+		return fmt.Errorf("нет узлов")
 	}
-	if cfg.Source == "" {
-		return fmt.Errorf("источник не задан")
-	}
-	if err := s.reload(ctx, cfg.Source); err != nil {
-		return err
-	}
-	go s.WarmUp(context.Background())
+	s.reping(ctx, nodes)
+	s.setNodes(nodes)
 	return nil
 }
 
 // reload загружает источник, конвертирует узлы и сохраняет подписку.
 func (s *XKeenServiceImpl) reload(ctx context.Context, source string) error {
+	s.setProgress(5, "загрузка подписки")
 	raw, err := s.fetchRaw(ctx, source)
 	if err != nil {
 		return err
 	}
+	s.setProgress(20, "разбор подписки")
 	nodes, err := s.converter.ConvertSubscription(ctx, raw)
 	if err != nil {
 		return err
@@ -272,8 +285,8 @@ func (s *XKeenServiceImpl) reload(ctx context.Context, source string) error {
 	if err != nil {
 		return err
 	}
-	s.assignPings(ctx, nodes)
 	cfg.Source = source
+	cfg.Active = ""
 	if err := s.saveConfig(cfg); err != nil {
 		return err
 	}
@@ -287,6 +300,7 @@ func (s *XKeenServiceImpl) reload(ctx context.Context, source string) error {
 		return err
 	}
 	s.setNodes(nodes)
+	s.setProgress(40, "подписка загружена")
 	utils.Info("подписка обновлена: " + helpers.Itoa(len(nodes)) + " узлов")
 	return nil
 }
@@ -299,32 +313,23 @@ func (s *XKeenServiceImpl) fetchRaw(ctx context.Context, source string) (string,
 	return source, nil
 }
 
-// assignPings определяет реальный адрес и пинг узлов (микроподключение + ICMP).
-func (s *XKeenServiceImpl) assignPings(ctx context.Context, nodes []models.Node) {
-	stats := s.netStats.CheckMany(ctx, nodes)
-	for i := range nodes {
-		nodes[i].ExitIP = stats[i].RealIP
-		nodes[i].Ping = stats[i].Ping
-	}
-}
-
 // ------------------------- измерения ------------------------------------
 
-// Ping измеряет пинг и реальные адреса всех узлов.
+// Ping — лёгкий повторный пинг всех узлов.
 func (s *XKeenServiceImpl) Ping(ctx context.Context) error {
 	nodes := s.snapshot()
-	s.assignPings(ctx, nodes)
+	s.reping(ctx, nodes)
 	s.setNodes(nodes)
 	return nil
 }
 
-// CheckExitIP проверяет узел по индексу простым пингом.
+// CheckExitIP проверяет узел по индексу микроподключением и пингом.
 func (s *XKeenServiceImpl) CheckExitIP(ctx context.Context, index int) error {
 	nodes := s.snapshot()
 	if index < 0 || index >= len(nodes) {
 		return fmt.Errorf("нет такого узла")
 	}
-	if err := s.pingNode(ctx, &nodes[index]); err != nil {
+	if err := s.checkNode(ctx, &nodes[index]); err != nil {
 		s.setNodes(nodes)
 		return err
 	}
@@ -332,24 +337,27 @@ func (s *XKeenServiceImpl) CheckExitIP(ctx context.Context, index int) error {
 	return nil
 }
 
-// pingNode проверяет один узел (микроподключение + пинг) и мутирует его.
-func (s *XKeenServiceImpl) pingNode(ctx context.Context, node *models.Node) error {
+// checkNode проверяет один узел (микроподключение + пинг) и мутирует его.
+func (s *XKeenServiceImpl) checkNode(ctx context.Context, node *models.Node) error {
 	node.Checked = true
-	stats := s.netStats.CheckMany(ctx, []models.Node{*node})
-	st := stats[0]
-	node.ExitIP = st.RealIP
-	node.Ping = st.Ping
-	if st.RealIP == "" {
-		return fmt.Errorf("реальный адрес не получен")
+	ip, err := s.netStats.ProbeExitIP(ctx, node.Outbound)
+	if err != nil {
+		node.ExitIP = ""
+		node.Ping = nil
+		return err
 	}
-	if st.Ping == nil {
-		return fmt.Errorf("реальный адрес не отвечает: %s", st.RealIP)
+	node.ExitIP = ip
+	ms, err := s.netStats.Ping(ctx, ip)
+	if err != nil {
+		node.Ping = nil
+		return err
 	}
+	node.Ping = helpers.IntPtr(ms)
 	return nil
 }
 
-// WarmUp — полный прогрев: микроподключение + пинг всех узлов параллельно
-// одной горутинной пачкой (CheckMany внутри уже распараллелен).
+// WarmUp — полный прогрев: микроподключения последовательно (один xray за раз),
+// затем пинги параллельно. Обновляет прогресс и пишет журнал.
 func (s *XKeenServiceImpl) WarmUp(ctx context.Context) {
 	if !s.warmMu.TryLock() {
 		return // уже идёт
@@ -360,38 +368,97 @@ func (s *XKeenServiceImpl) WarmUp(ctx context.Context) {
 	defer s.warming.Store(false)
 
 	nodes := s.snapshot()
-	if len(nodes) == 0 {
+	total := len(nodes)
+	if total == 0 {
 		return
 	}
-	utils.Info("warm-up начат: " + helpers.Itoa(len(nodes)) + " узлов")
+	utils.Info("warm-up начат: " + helpers.Itoa(total) + " узлов")
 
-	stats := s.netStats.CheckMany(ctx, nodes) // параллельно по узлам
+	// 1) Микроподключения — последовательно.
+	for i := range nodes {
+		if err := s.checkNode(ctx, &nodes[i]); err != nil {
+			utils.Warn("микроподключение " + nodes[i].Name + ": " + err.Error())
+		}
+		s.setProgress(40+(i+1)*50/total, "прогрев")
+	}
 
-	results := make([]models.WarmupResult, len(nodes))
+	// 2) Пинги по реальным адресам — параллельно.
+	var wg sync.WaitGroup
+	for i := range nodes {
+		if nodes[i].ExitIP == "" {
+			continue
+		}
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			if ms, err := s.netStats.Ping(ctx, nodes[i].ExitIP); err == nil {
+				nodes[i].Ping = helpers.IntPtr(ms)
+			} else {
+				nodes[i].Ping = nil
+			}
+		}(i)
+	}
+	wg.Wait()
+	s.setProgress(100, "")
+
+	results := make([]models.WarmupResult, total)
 	alive := 0
 	for i := range nodes {
-		nodes[i].ExitIP = stats[i].RealIP
-		nodes[i].Ping = stats[i].Ping
-		nodes[i].Checked = true
-		ok := stats[i].Ping != nil
+		ok := nodes[i].Ping != nil
 		if ok {
 			alive++
 		}
 		results[i] = models.WarmupResult{
 			Node:  nodes[i].Name,
 			OK:    ok,
-			Ping:  stats[i].Ping,
-			Error: helpers.PingError(stats[i].Ping),
+			Ping:  nodes[i].Ping,
+			Error: helpers.PingError(nodes[i].Ping),
 		}
 	}
 	s.setNodes(nodes)
 	s.warmups.Add(models.WarmupEntry{
 		Time:    time.Now(),
-		Total:   len(nodes),
+		Total:   total,
 		Alive:   alive,
 		Results: results,
 	})
 	utils.Info("warm-up завершён")
+}
+
+// reping — лёгкий пинг известных реальных адресов (без микроподключений).
+func (s *XKeenServiceImpl) reping(ctx context.Context, nodes []models.Node) {
+	total := 0
+	for _, n := range nodes {
+		if n.ExitIP != "" {
+			total++
+		}
+	}
+	if total == 0 {
+		s.setProgress(100, "")
+		return
+	}
+	s.setProgress(0, "пинг")
+
+	var done atomic.Int32
+	var wg sync.WaitGroup
+	for i := range nodes {
+		if nodes[i].ExitIP == "" {
+			continue
+		}
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			if ms, err := s.netStats.Ping(ctx, nodes[i].ExitIP); err == nil {
+				nodes[i].Ping = helpers.IntPtr(ms)
+			} else {
+				nodes[i].Ping = nil
+			}
+			done.Add(1)
+			s.progress.Store(int32(int(done.Load()) * 100 / total))
+		}(i)
+	}
+	wg.Wait()
+	s.setProgress(100, "")
 }
 
 // ------------------------- применение ----------------------------------
@@ -455,8 +522,8 @@ func (s *XKeenServiceImpl) Enable(ctx context.Context) error {
 
 // Disable выключает прокси (xkeen -stop), конфиг не удаляется.
 func (s *XKeenServiceImpl) Disable(ctx context.Context) error {
-	if err := s.runXKeen(ctx, "-stop", false); err != nil {
-		return err
+	if err := s.runXKeen(ctx, "-stop", true); err != nil {
+		utils.Warn("xkeen -stop: " + err.Error())
 	}
 	cfg, err := s.loadConfig()
 	if err != nil {
@@ -522,9 +589,14 @@ func (s *XKeenServiceImpl) State(ctx context.Context) (models.State, error) {
 	if err != nil {
 		return models.State{}, err
 	}
+	running := s.isRunning(ctx)
+	active := ""
+	if cfg.Enabled && running {
+		active = s.actualActive(cfg)
+	}
 	public := make([]models.Node, 0, len(s.snapshot()))
 	for _, n := range s.snapshot() {
-		n.Outbound = nil // тяжёлый outbound не отдаём в UI
+		n.Outbound = nil
 		public = append(public, n)
 	}
 	return models.State{
@@ -534,17 +606,16 @@ func (s *XKeenServiceImpl) State(ctx context.Context) (models.State, error) {
 		ConfigDir: cfg.ConfigDir,
 		Source:    cfg.Source,
 		Nodes:     public,
-		Active:    s.actualActive(cfg),
+		Active:    active,
 		Auto:      cfg.Auto,
 		Interval:  cfg.Interval,
 		Enabled:   cfg.Enabled,
-		Running:   s.isRunning(ctx),
+		Running:   running,
 		Warming:   s.warming.Load(),
 	}, nil
 }
 
-// xrayWarning возвращает предупреждение, если установленное ядро не совпадает
-// с поддерживаемой версией.
+// xrayWarning возвращает предупреждение, если установленное ядро не совпадает.
 func (s *XKeenServiceImpl) xrayWarning(ctx context.Context) string {
 	v, err := s.version.Detect(ctx)
 	switch {
@@ -625,7 +696,7 @@ func (s *XKeenServiceImpl) AutoTick(ctx context.Context) {
 		return
 	}
 
-	_ = s.pingNode(ctx, &nodes[idx])
+	_ = s.checkNode(ctx, &nodes[idx])
 	s.setNodes(nodes)
 
 	alive := nodes[idx].Ping != nil
@@ -652,8 +723,7 @@ func (s *XKeenServiceImpl) autoDelay() time.Duration {
 	return time.Duration(max(cfg.Interval, configs.MinInterval)) * time.Second
 }
 
-// switchToBest выбирает лучший живой узел, применяет его и пишет в журнал
-// проверок смену хоста с кандидатами.
+// switchToBest выбирает лучший живой узел, применяет его и пишет в журнал.
 func (s *XKeenServiceImpl) switchToBest(cfg configs.Config) {
 	candidates := s.livingCandidates()
 	if len(candidates) == 0 {
@@ -692,8 +762,7 @@ func (s *XKeenServiceImpl) switchToBest(cfg configs.Config) {
 	utils.Info("авто-переключение: " + best.Name)
 }
 
-// livingCandidates возвращает живые узлы, пригодные для переключения
-// (сначала не-Россия, затем все живые).
+// livingCandidates возвращает живые узлы, пригодные для переключения.
 func (s *XKeenServiceImpl) livingCandidates() []models.Node {
 	alive := func(n models.Node) bool { return n.Ping != nil }
 

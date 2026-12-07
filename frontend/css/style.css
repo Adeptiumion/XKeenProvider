@@ -308,11 +308,11 @@ button.pri:hover { box-shadow: 0 0 36px rgba(0, 255, 163, .7), 0 0 72px rgba(0, 
 #source { transition: filter .2s; }
 #source.blur { filter: blur(6px); }
 
-/* анимация загрузки на кнопке */
-button.loading { color: transparent !important; pointer-events: none; position: relative; }
-button.loading::after {
-    content: ""; position: absolute; top: 50%; left: 50%;
-    width: 14px; height: 14px; margin: -7px 0 0 -7px;
-    border: 2px solid rgba(0, 255, 163, .3); border-top-color: #00ffa3;
-    border-radius: 50%; animation: spin 1s linear infinite;
-}
+/* анимация загрузки на кнопке + прогресс-бар */
+button.loading { opacity: .75; pointer-events: none; }
+button.loading::before { content: "⟳"; display: inline-block; margin-right: 6px; animation: spin 1s linear infinite; }
+.progresswrap { margin-top: 12px; }
+.progressbar { height: 6px; background: #0a1a12; border: 1px solid var(--line); overflow: hidden; }
+#progressFill { height: 100%; width: 0; background: var(--grn); box-shadow: 0 0 10px var(--grn); transition: width .25s; }
+.progresstext { display: flex; justify-content: space-between; margin-top: 5px; font-size: 10px; letter-spacing: 1px; color: var(--mut); text-transform: uppercase; }
+#progressPct { color: var(--grn); }

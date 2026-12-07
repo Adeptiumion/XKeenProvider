@@ -50,6 +50,9 @@ type XKeenService interface {
 	// версию Xray.
 	Version() (string, string)
 
+	// Progress возвращает текущий процент выполнения (0-100) и подпись этапа.
+	Progress() (int, string)
+
 	// Checks возвращает журнал проверок соединения (жив/не жив, смена хоста).
 	Checks() []models.CheckEntry
 

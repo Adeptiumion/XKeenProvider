@@ -107,6 +107,35 @@
         render();
     }
 
+    /* ---------- прогресс ---------- */
+    function showProgress() {
+        document.getElementById("progressWrap").classList.remove("hidden");
+        setProgressUI(0, "");
+    }
+    function hideProgress() {
+        document.getElementById("progressWrap").classList.add("hidden");
+    }
+    function setProgressUI(p, stage) {
+        document.getElementById("progressFill").style.width = p + "%";
+        document.getElementById("progressPct").textContent = p + "%";
+        document.getElementById("progressStage").textContent = stage || "";
+    }
+    async function runWithProgress(action) {
+        showProgress();
+        const poller = setInterval(async () => {
+            const pr = await App.api.progress();
+            if (!pr.body.err_msg) setProgressUI(pr.body.progress || 0, pr.body.stage || "");
+        }, 250);
+        try {
+            return await action();
+        } finally {
+            clearInterval(poller);
+            const pr = await App.api.progress();
+            if (!pr.body.err_msg) setProgressUI(pr.body.progress || 0, pr.body.stage || "");
+            setTimeout(hideProgress, 500);
+        }
+    }
+
     /* ---------- действия ---------- */
     async function applyNode(index) {
         const node = App.S.nodes[index];
@@ -123,9 +152,8 @@
         const btn = document.getElementById("loadBtn");
         btn.classList.add("loading");
         btn.disabled = true;
-        App.toast("Loading…");
         try {
-            const res = await App.api.source(value);
+            const res = await runWithProgress(() => App.api.source(value));
             App.toast(res.body.err_msg || "Done", !!res.body.err_msg);
             await boot();
         } finally {
@@ -135,14 +163,8 @@
     }
 
     async function refresh() {
-        const value = App.el("source").value.trim();
-        if (value && value !== App.S.source) {
-            const r = await App.api.source(value);
-            if (r.body.err_msg) { App.toast(r.body.err_msg, true); return; }
-        }
-        App.toast("Refreshing subscription…");
-        const r = await App.api.refreshNodes();
-        App.toast(r.body.err_msg || "Done", !!r.body.err_msg);
+        const res = await runWithProgress(() => App.api.refreshNodes());
+        App.toast(res.body.err_msg || "Done", !!res.body.err_msg);
         await boot();
     }
 

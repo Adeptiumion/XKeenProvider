@@ -76,6 +76,7 @@
         setup:        (u, p) => call("/api/auth/setup", { username: u, password: p }),
         login:        (u, p) => call("/api/auth/login", { username: u, password: p }),
         state:        () => call("/api/state"),
+        progress:     () => call("/api/progress"),
         ping:         () => call("/api/ping", {}),
         exitip:       (i) => call("/api/exitip", { index: i }),
         config:       (p) => call("/api/config", { path: p }),
