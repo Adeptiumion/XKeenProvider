@@ -18,6 +18,7 @@ import (
 	"xkeen-provider/internal/configs"
 	"xkeen-provider/internal/models"
 	"xkeen-provider/internal/services/authmixer"
+	"xkeen-provider/pkg/utils"
 )
 
 // usersFileName — файл с учётными данными пользователя.
@@ -29,22 +30,14 @@ const authCfgFileName = "auth.json"
 // saltBytes — длина соли пароля в байтах.
 const saltBytes = 8
 
-// userRecord — зашифрованная запись пользователя. Username шифруется
-// «миксером» (AES-GCM); пароль хранится в виде соли + хеша.
-type userRecord struct {
-	Username string `json:"username"` // зашифрован
-	Salt     string `json:"salt"`
-	Hash     string `json:"hash"`
-}
-
 // claims — полезная нагрузка JWT-токена.
 type claims struct {
 	Kind string `json:"kind"` // access | refresh
 	jwt.RegisteredClaims
 }
 
-// AuthServiceImpl — сервис аутентификации: пользователь в зашифрованном
-// файле users.json и выпуск/проверка JWT-токенов.
+// AuthServiceImpl — аутентификация: синглтон-юзер в зашифрованном users.json
+// и выпуск/проверка JWT-токенов (access/refresh).
 type AuthServiceImpl struct {
 	dir    string
 	secret []byte
@@ -65,7 +58,7 @@ func NewAuthService(dir string) (*AuthServiceImpl, error) {
 
 // Configured сообщает, задан ли уже пользователь панели.
 func (s *AuthServiceImpl) Configured() bool {
-	_, err := s.load()
+	_, err := s.loadUser()
 	return err == nil
 }
 
@@ -74,7 +67,7 @@ func (s *AuthServiceImpl) Setup(_ context.Context, username, password string) (m
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if _, err := s.load(); err == nil {
+	if _, err := s.loadUser(); err == nil {
 		return models.Tokens{}, errors.New("учётные данные уже заданы")
 	}
 	username = strings.TrimSpace(username)
@@ -93,12 +86,12 @@ func (s *AuthServiceImpl) Setup(_ context.Context, username, password string) (m
 	if err != nil {
 		return models.Tokens{}, err
 	}
-	rec := userRecord{
+	user := models.User{
 		Username: enc,
 		Salt:     hex.EncodeToString(salt),
 		Hash:     authmixer.HashPassword(password, hex.EncodeToString(salt)),
 	}
-	if err := s.save(rec); err != nil {
+	if err := s.saveUser(user); err != nil {
 		return models.Tokens{}, err
 	}
 	return s.issueTokens(username)
@@ -106,28 +99,25 @@ func (s *AuthServiceImpl) Setup(_ context.Context, username, password string) (m
 
 // Login проверяет учётные данные и возвращает пару токенов.
 func (s *AuthServiceImpl) Login(_ context.Context, username, password string) (models.Tokens, error) {
-	rec, err := s.load()
+	user, err := s.loadUser()
 	if err != nil {
 		return models.Tokens{}, errors.New("учётные данные не заданы")
 	}
-	stored, err := authmixer.Decrypt(s.secret, rec.Username)
+	stored, err := authmixer.Decrypt(s.secret, user.Username)
 	if err != nil {
 		return models.Tokens{}, errors.New("не удалось прочитать учётные данные")
 	}
-	if stored != username || !authmixer.VerifyPassword(password, rec.Salt, rec.Hash) {
+	if stored != username || !authmixer.VerifyPassword(password, user.Salt, user.Hash) {
 		return models.Tokens{}, errors.New("неверный логин или пароль")
 	}
 	return s.issueTokens(username)
 }
 
 // Refresh проверяет refresh-токен и выпускает новую пару.
-func (s *AuthServiceImpl) Refresh(_ context.Context, refreshToken string) (models.Tokens, error) {
-	c, err := s.parse(refreshToken)
-	if err != nil {
-		return models.Tokens{}, err
-	}
-	if c.Kind != "refresh" {
-		return models.Tokens{}, errors.New("токен не является refresh-токеном")
+func (s *AuthServiceImpl) Refresh(_ context.Context, refresh string) (models.Tokens, error) {
+	c, err := s.parse(refresh)
+	if err != nil || c.Kind != "refresh" {
+		return models.Tokens{}, errors.New("невалидный refresh-токен")
 	}
 	return s.issueTokens(c.Subject)
 }
@@ -135,11 +125,8 @@ func (s *AuthServiceImpl) Refresh(_ context.Context, refreshToken string) (model
 // VerifyAccess проверяет access-токен и возвращает имя пользователя.
 func (s *AuthServiceImpl) VerifyAccess(_ context.Context, token string) (string, error) {
 	c, err := s.parse(token)
-	if err != nil {
-		return "", err
-	}
-	if c.Kind != "access" {
-		return "", errors.New("токен не является access-токеном")
+	if err != nil || c.Kind != "access" {
+		return "", errors.New("невалидный access-токен")
 	}
 	return c.Subject, nil
 }
@@ -161,34 +148,49 @@ func (s *AuthServiceImpl) issueTokens(username string) (models.Tokens, error) {
 // issue подписывает JWT заданного вида и срока действия.
 func (s *AuthServiceImpl) issue(username, kind string, ttl time.Duration) (string, error) {
 	now := time.Now()
-	c := claims{
-		Kind: kind,
-		RegisteredClaims: jwt.RegisteredClaims{
-			Subject:   username,
-			ExpiresAt: jwt.NewNumericDate(now.Add(ttl)),
-			IssuedAt:  jwt.NewNumericDate(now),
-		},
-	}
-	token := jwt.NewWithClaims(jwt.SigningMethodHS256, c)
-	return token.SignedString(s.secret)
+	c := claims{Kind: kind, RegisteredClaims: jwt.RegisteredClaims{
+		Subject:   username,
+		ExpiresAt: jwt.NewNumericDate(now.Add(ttl)),
+		IssuedAt:  jwt.NewNumericDate(now),
+	}}
+	return jwt.NewWithClaims(jwt.SigningMethodHS256, c).SignedString(s.secret)
 }
 
 // parse проверяет подпись, алгоритм и срок действия токена.
 func (s *AuthServiceImpl) parse(tokenStr string) (*claims, error) {
 	c := &claims{}
-	token, err := jwt.ParseWithClaims(tokenStr, c, func(t *jwt.Token) (any, error) {
+	tok, err := jwt.ParseWithClaims(tokenStr, c, func(t *jwt.Token) (any, error) {
 		if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {
 			return nil, fmt.Errorf("неожиданный метод подписи: %v", t.Header["alg"])
 		}
 		return s.secret, nil
 	}, jwt.WithValidMethods([]string{"HS256"}))
-	if err != nil {
-		return nil, err
-	}
-	if !token.Valid {
+	if err != nil || !tok.Valid {
 		return nil, errors.New("невалидный токен")
 	}
 	return c, nil
+}
+
+// loadUser читает пользователя; ошибка — если файла нет или он битый.
+func (s *AuthServiceImpl) loadUser() (models.User, error) {
+	data, err := os.ReadFile(filepath.Join(s.dir, usersFileName))
+	if err != nil {
+		return models.User{}, err
+	}
+	var u models.User
+	if err := json.Unmarshal(data, &u); err != nil {
+		return models.User{}, err
+	}
+	return u, nil
+}
+
+// saveUser атомарно записывает пользователя.
+func (s *AuthServiceImpl) saveUser(u models.User) error {
+	data, err := json.MarshalIndent(u, "", "  ")
+	if err != nil {
+		return err
+	}
+	return utils.AtomicWriteFile(filepath.Join(s.dir, usersFileName), data)
 }
 
 // ensureAuthCfg создаёт auth.json со значениями по умолчанию, если его ещё нет.
@@ -197,15 +199,8 @@ func (s *AuthServiceImpl) ensureAuthCfg() {
 	if _, err := os.Stat(path); err == nil {
 		return
 	}
-	data, err := json.MarshalIndent(configs.NewAuthCfg(), "", "  ")
-	if err != nil {
-		return
-	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return
-	}
-	_ = os.Rename(tmp, path)
+	data, _ := json.MarshalIndent(configs.NewAuthCfg(), "", "  ")
+	_ = utils.AtomicWriteFile(path, data)
 }
 
 // loadAuthCfg читает auth.json; при ошибке возвращает значения по умолчанию.
@@ -219,30 +214,4 @@ func (s *AuthServiceImpl) loadAuthCfg() configs.AuthCfg {
 		return configs.NewAuthCfg()
 	}
 	return cfg
-}
-
-// load читает запись пользователя; ошибка — если файла нет или он битый.
-func (s *AuthServiceImpl) load() (userRecord, error) {
-	data, err := os.ReadFile(filepath.Join(s.dir, usersFileName))
-	if err != nil {
-		return userRecord{}, err
-	}
-	var rec userRecord
-	if err := json.Unmarshal(data, &rec); err != nil {
-		return userRecord{}, err
-	}
-	return rec, nil
-}
-
-// save атомарно записывает запись пользователя.
-func (s *AuthServiceImpl) save(rec userRecord) error {
-	data, err := json.MarshalIndent(rec, "", "  ")
-	if err != nil {
-		return err
-	}
-	tmp := filepath.Join(s.dir, usersFileName) + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, filepath.Join(s.dir, usersFileName))
 }
