@@ -19,6 +19,7 @@
         overlay.classList.add("hidden");
 
         let items = (App.S.nodes || []).map((node, index) => ({ node, index }));
+        if (App.S.collapsed) items = items.filter(x => x.node.key === App.S.active);
         if (query) items = items.filter(x =>
             x.node.name.toLowerCase().includes(query) ||
             x.node.host.includes(query) ||
@@ -192,9 +193,13 @@
         document.getElementById("sourceEye").addEventListener("click", () => {
             const input = App.el("source");
             const btn = document.getElementById("sourceEye");
-            const show = input.type === "password";
-            input.type = show ? "text" : "password";
-            btn.textContent = show ? "🙈" : "👁";
+            const blurred = input.classList.toggle("blur");
+            btn.textContent = blurred ? "👁" : "🙈";
+        });
+        document.getElementById("collapseBtn").addEventListener("click", () => {
+            App.S.collapsed = !App.S.collapsed;
+            document.getElementById("collapseBtn").textContent = App.S.collapsed ? "Expand" : "Collapse";
+            render();
         });
 
         // Делегирование кликов по строкам узлов.

@@ -7,7 +7,7 @@
     const S = {
         config_dir: "", source: "", nodes: [], active: "", auto: false,
         interval: 300, enabled: true, running: false, warming: false,
-        version: "", xray: "", xray_warn: ""
+        version: "", xray: "", xray_warn: "", collapsed: false
     };
 
     const el = id => document.getElementById(id);

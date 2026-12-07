@@ -33,7 +33,7 @@
         <label class="lbl">Source · subscription URL or vless:// link</label>
         <div class="row">
             <div class="srcwrap">
-                <input id="source" type="password" placeholder="https://sub.example.com/sub/TOKEN  or  vless://..." autocomplete="off" spellcheck="false">
+                <input id="source" type="text" class="blur" placeholder="https://sub.example.com/sub/TOKEN  or  vless://..." autocomplete="off" spellcheck="false">
                 <button type="button" class="eye" id="sourceEye" title="Show link">👁</button>
             </div>
             <button class="pri" id="loadBtn">Load</button>
@@ -69,6 +69,7 @@
                 <option value="ping">BY PING</option>
                 <option value="name">BY NAME</option>
             </select>
+            <button class="sec sm" id="collapseBtn" title="Collapse to active node">Collapse</button>
         </div>
         <div class="thead"><span>#</span><span>NODE</span><span>ADDRESS</span><span>PING</span><span></span></div>
         <div id="rows"><div class="empty">LOADING…</div></div>
