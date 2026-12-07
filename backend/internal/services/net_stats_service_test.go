@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"errors"
+	"net"
 	"testing"
 
 	"xkeen-provider/internal/models"
@@ -10,6 +11,11 @@ import (
 
 func TestNetStatsServiceImplPingManyParallel(t *testing.T) {
 	s := NewNetStatsService()
+	s.dial = func(_ context.Context, _, _ string) (net.Conn, error) {
+		a, b := net.Pipe()
+		_ = b.Close()
+		return a, nil
+	}
 	s.run = func(_ context.Context, _ string, _ ...string) ([]byte, error) {
 		return []byte("64 bytes from 1.1.1.1: seq=0 ttl=55 time=23.5 ms\n"), nil
 	}
@@ -35,6 +41,9 @@ func TestNetStatsServiceImplPingManyParallel(t *testing.T) {
 
 func TestNetStatsServiceImplPingManyUnreachable(t *testing.T) {
 	s := NewNetStatsService()
+	s.dial = func(_ context.Context, _, _ string) (net.Conn, error) {
+		return nil, net.ErrClosed
+	}
 	s.run = func(_ context.Context, _ string, _ ...string) ([]byte, error) {
 		return nil, errors.New("100% packet loss")
 	}

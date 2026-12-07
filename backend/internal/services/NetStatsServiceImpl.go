@@ -2,6 +2,8 @@ package services
 
 import (
 	"context"
+	"net"
+	"strconv"
 	"sync"
 
 	"xkeen-provider/internal/models"
@@ -10,18 +12,27 @@ import (
 	"xkeen-provider/pkg/utils"
 )
 
-// NetStatsServiceImpl — измеряет пинг и реальные адреса VPN-серверов простым
-// ICMP-пингом (как `ping` в консоли) с роутера до реального адреса сервера.
+// NetStatsServiceImpl — измеряет пинг и реальные адреса VPN-серверов.
+//
+// Реальный IP определяется реальным TCP-соединением (getpeername), а пинг —
+// простым ICMP-пингом (как `ping` в консоли) до этого адреса.
 type NetStatsServiceImpl struct {
-	run func(ctx context.Context, name string, args ...string) ([]byte, error)
+	dial func(ctx context.Context, network, addr string) (net.Conn, error)
+	run  func(ctx context.Context, name string, args ...string) ([]byte, error)
 }
 
 // NewNetStatsService создаёт сервис измерений.
 func NewNetStatsService() *NetStatsServiceImpl {
-	return &NetStatsServiceImpl{run: helpers.RunCommand}
+	return &NetStatsServiceImpl{
+		dial: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, network, addr)
+		},
+		run: helpers.RunCommand,
+	}
 }
 
-// PingMany измеряет ICMP-пинг и фактический IP для списка узлов параллельно.
+// PingMany измеряет реальный IP и ICMP-пинг для списка узлов параллельно.
 func (s *NetStatsServiceImpl) PingMany(ctx context.Context, nodes []models.Node) []models.NetStat {
 	utils.Info("пинг: " + helpers.Itoa(len(nodes)) + " узлов параллельно")
 	stats := make([]models.NetStat, len(nodes))
@@ -37,11 +48,11 @@ func (s *NetStatsServiceImpl) PingMany(ctx context.Context, nodes []models.Node)
 	return stats
 }
 
-// pingNode — один ICMP-пинг до реального адреса сервера.
+// pingNode — реальный IP (TCP-соединение) + простой ICMP-пинг.
 func (s *NetStatsServiceImpl) pingNode(ctx context.Context, node models.Node) models.NetStat {
-	ip := probe.ResolveIP(node.Host)
+	ip := s.realIP(ctx, node)
 	if ip == "" {
-		utils.Warn("пинг " + node.Name + ": не удалось разрешить адрес " + node.Host)
+		utils.Warn("пинг " + node.Name + ": не удалось определить реальный IP")
 		return models.NetStat{}
 	}
 
@@ -58,4 +69,18 @@ func (s *NetStatsServiceImpl) pingNode(ctx context.Context, node models.Node) mo
 	}
 	utils.Info("пинг " + node.Name + ": " + ip + " за " + helpers.Itoa(ms) + "мс")
 	return models.NetStat{RealIP: ip, Ping: helpers.IntPtr(ms)}
+}
+
+// realIP возвращает реальный IP сервера через TCP-соединение (getpeername).
+// Если соединение не удалось — запасной вариант: разрешение DNS.
+func (s *NetStatsServiceImpl) realIP(ctx context.Context, node models.Node) string {
+	conn, err := s.dial(ctx, "tcp", net.JoinHostPort(node.Host, strconv.Itoa(node.Port)))
+	if err != nil {
+		return probe.ResolveIP(node.Host)
+	}
+	defer conn.Close()
+	if ip := probe.RemoteIP(conn); ip != "" {
+		return ip
+	}
+	return probe.ResolveIP(node.Host)
 }

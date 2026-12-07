@@ -12,7 +12,8 @@ import (
 var pingTimeRe = regexp.MustCompile(`time[=<]\s*([0-9.]+)\s*ms`)
 
 // ResolveIP возвращает IP-адрес сервера: если host уже IP — его же, иначе
-// разрешает DNS и предпочитает IPv4.
+// разрешает DNS и предпочитает IPv4. Используется как запасной вариант,
+// когда реальный IP не удалось получить соединением.
 func ResolveIP(host string) string {
 	if ip := net.ParseIP(host); ip != nil {
 		return host
@@ -27,6 +28,19 @@ func ResolveIP(host string) string {
 		}
 	}
 	return ips[0].String()
+}
+
+// RemoteIP возвращает IP-адрес удалённой стороны соединения (getpeername) —
+// это и есть реальный адрес, на который установилось соединение.
+func RemoteIP(conn net.Conn) string {
+	if addr, ok := conn.RemoteAddr().(*net.TCPAddr); ok {
+		return addr.IP.String()
+	}
+	host, _, err := net.SplitHostPort(conn.RemoteAddr().String())
+	if err != nil {
+		return ""
+	}
+	return host
 }
 
 // ParsePingMS извлекает лучший (минимальный) пинг в мс из вывода `ping`.
