@@ -1,9 +1,10 @@
-// Command xkeen-provider — веб-панель XK Provider для Keenetic + XKeen.
+// Command xkprovider — веб-панель XK Provider для Keenetic + XKeen.
 package main
 
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"os/signal"
@@ -11,103 +12,89 @@ import (
 	"syscall"
 	"time"
 
-	"xkeen-provider/internal/components"
-	"xkeen-provider/internal/handlers"
-	"xkeen-provider/internal/middlewares"
-	"xkeen-provider/internal/services"
-	"xkeen-provider/pkg/utils"
+	"xkeen-provider/internal/api"
+	"xkeen-provider/internal/auth"
+	"xkeen-provider/internal/netstat"
+	"xkeen-provider/internal/service"
+	"xkeen-provider/internal/store"
+	"xkeen-provider/internal/version"
+	"xkeen-provider/internal/xray"
+	"xkeen-provider/pkg/logger"
 )
 
 // port — порт веб-интерфейса.
 const port = "8090"
 
-// main — точка входа: собирает приложение и запускает сервер.
 func main() {
-	application, service := App()
-
-	server := &http.Server{
-		Addr:    ":" + port,
-		Handler: application,
+	if len(os.Args) > 1 && (os.Args[1] == "-version" || os.Args[1] == "--version") {
+		fmt.Println("XK Provider " + version.App)
+		return
 	}
-	StartServer(server, service)
+
+	app, svc := App()
+	server := &http.Server{Addr: ":" + port, Handler: app}
+	StartServer(server, svc)
 }
 
-// App собирает зависимости, регистрирует маршруты и возвращает http.Handler.
-func App() (http.Handler, *services.XKeenServiceImpl) {
-	base := utils.AppDir()
+// App собирает зависимости, регистрирует маршруты и возвращает http.Handler
+// и сервис для запуска фоновых задач.
+func App() (http.Handler, *service.XKeen) {
+	base := appDir()
 
-	// Сборка зависимостей (DI).
-	versionDetector := services.NewXrayVersionDetectorService("")
-	subConverter := components.NewSubscriptionConverter()
-	converter := services.NewConverterService(versionDetector, subConverter, "")
-	netStats := services.NewNetStatsService("")
-	fetcher := components.NewHttpFetcher(30 * time.Second)
-	xkeen := services.NewXKeenService(
-		filepath.Join(base, "config.json"),
-		filepath.Join(base, "subscription.json"),
-		fetcher,
-		subConverter,
-		converter,
-		netStats,
-		versionDetector,
-	)
+	authSvc, err := auth.New(base)
+	if err != nil {
+		logger.Error("не удалось инициализировать аутентификацию: " + err.Error())
+		os.Exit(1)
+	}
 
-	// Обработчики.
-	netStatHandler := handlers.NewNetStatHandler(xkeen)
-	xkeenHandler := handlers.NewXKeenHandler(xkeen)
-	logHandler := handlers.NewLogHandler(xkeen)
+	st := store.New(base)
+	net := netstat.New(xray.Bin())
+	svc := service.New(st, net, nil)
 
+	h := api.New(svc, authSvc)
 	mux := http.NewServeMux()
+	h.Register(mux)
+	api.RegisterStatic(mux, filepath.Join(base, "frontend"))
 
-	// net-stat: пинг и реальные адреса.
-	mux.Handle("GET /api/state", netStatHandler.ReadState())   // состояние панели
-	mux.Handle("POST /api/ping", netStatHandler.Ping())        // TCP-пинг всех узлов
-	mux.Handle("POST /api/exitip", netStatHandler.CheckExitIP()) // микроподключение узла
-
-	// xkeen: управление подпиской, прокси и конфигом.
-	mux.Handle("GET /api/auth/status", xkeenHandler.AuthStatus()) // настроены ли учётные данные
-	mux.Handle("POST /api/auth/setup", xkeenHandler.SetupAuth())  // создать логин/пароль
-	mux.Handle("POST /api/config", xkeenHandler.Configure())      // путь к конфигам Xray
-	mux.Handle("POST /api/source", xkeenHandler.LoadSource())     // URL подписки / ссылка
-	mux.Handle("POST /api/refresh", xkeenHandler.Refresh())       // обновить подписку + прогрев
-	mux.Handle("POST /api/apply", xkeenHandler.Apply())           // применить узел
-	mux.Handle("POST /api/auto", xkeenHandler.SetAuto())          // авто-подбор
-	mux.Handle("POST /api/enable", xkeenHandler.Enable())         // включить прокси
-	mux.Handle("POST /api/disable", xkeenHandler.Disable())       // выключить прокси
-	mux.Handle("POST /api/restart", xkeenHandler.Restart())       // перезапустить xkeen
-	mux.Handle("GET /api/log", logHandler.Read())                  // лог приложения
-
-	// статика фронтенда.
-	handlers.RegisterStatic(mux, filepath.Join(base, "frontend"))
-
-	return middlewares.NewCorsMiddleware(mux), xkeen
+	return api.CORS(mux), svc
 }
 
 // StartServer запускает сервер, фоновый прогрев и graceful shutdown.
-func StartServer(server *http.Server, service *services.XKeenServiceImpl) {
+func StartServer(server *http.Server, svc *service.XKeen) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	// Ротация лога по числу строк.
-	utils.StartLogRotation()
+	logger.StartRotation()
 
 	// Фоновый прогрев и цикл авто-подбора.
-	go service.Start(ctx)
+	go svc.Start(ctx)
 
 	go func() {
-		utils.Info("XK Provider: http://0.0.0.0:" + port)
+		logger.Info("XK Provider " + version.App + ": http://0.0.0.0:" + port)
 		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			utils.Error("ошибка сервера: " + err.Error())
+			logger.Error("ошибка сервера: " + err.Error())
 			stop()
 		}
 	}()
 
 	<-ctx.Done()
-	utils.Info("остановка сервера…")
+	logger.Info("остановка сервера…")
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := server.Shutdown(shutdownCtx); err != nil {
-		utils.Error("ошибка graceful shutdown: " + err.Error())
+		logger.Error("ошибка graceful shutdown: " + err.Error())
 	}
+}
+
+// appDir возвращает каталог приложения: XKPROVIDER_HOME или рабочий каталог.
+func appDir() string {
+	if home := os.Getenv("XKPROVIDER_HOME"); home != "" {
+		return home
+	}
+	wd, err := os.Getwd()
+	if err != nil {
+		return "."
+	}
+	return wd
 }

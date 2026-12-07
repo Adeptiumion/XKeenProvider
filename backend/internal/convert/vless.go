@@ -1,0 +1,171 @@
+// Package convert разбирает vless-ссылки и подписки в узлы с готовым
+// outbound'ом для поддерживаемой версии Xray (26.6.27).
+package convert
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/url"
+	"strconv"
+	"strings"
+
+	"xkeen-provider/internal/model"
+)
+
+// ParseLink разбирает одиночную vless:// ссылку в узел.
+func ParseLink(link, tag string) (model.Node, error) {
+	u, err := url.Parse(strings.TrimSpace(link))
+	if err != nil {
+		return model.Node{}, fmt.Errorf("некорректная ссылка: %w", err)
+	}
+	if !strings.EqualFold(u.Scheme, "vless") {
+		return model.Node{}, fmt.Errorf("поддерживается только vless, получено %q", u.Scheme)
+	}
+	host := u.Hostname()
+	if host == "" {
+		return model.Node{}, fmt.Errorf("в ссылке отсутствует хост")
+	}
+
+	port := 443
+	if p := u.Port(); p != "" {
+		if n, err := strconv.Atoi(p); err == nil && n > 0 {
+			port = n
+		}
+	}
+
+	id := ""
+	if u.User != nil {
+		id = u.User.Username()
+	}
+
+	name := u.Fragment
+	if strings.Contains(name, "%") {
+		if dec, err := url.PathUnescape(name); err == nil {
+			name = dec
+		}
+	}
+	if name == "" {
+		name = host
+	}
+
+	get := u.Query().Get
+	stream := buildStreamSettings(get, host)
+	outbound := buildOutbound(host, id, get, stream, port, proxyTag(tag))
+	return model.NewNode(name, host, port, outbound), nil
+}
+
+// proxyTag подставляет тег по умолчанию, если он пуст.
+func proxyTag(tag string) string {
+	if tag == "" {
+		return model.ProxyTag
+	}
+	return tag
+}
+
+// buildStreamSettings собирает streamSettings из query-параметров ссылки.
+func buildStreamSettings(get func(string) string, host string) map[string]any {
+	network := get("type")
+	if network == "" {
+		network = "tcp"
+	}
+	security := get("security")
+	if security == "" {
+		security = "none"
+	}
+	serverName := get("sni")
+	if serverName == "" {
+		serverName = host
+	}
+
+	stream := map[string]any{"network": network, "security": security}
+	switch security {
+	case "reality":
+		stream["realitySettings"] = map[string]any{
+			"serverName":  serverName,
+			"fingerprint": firstOr(get("fp"), "chrome"),
+			"publicKey":   get("pbk"),
+			"shortId":     get("sid"),
+			"spiderX":     firstOr(get("spx"), "/"),
+		}
+	case "tls":
+		tls := map[string]any{
+			"serverName":  serverName,
+			"fingerprint": firstOr(get("fp"), "chrome"),
+		}
+		if alpn := get("alpn"); alpn != "" {
+			var out []any
+			for _, p := range strings.Split(alpn, ",") {
+				if p = strings.TrimSpace(p); p != "" {
+					out = append(out, p)
+				}
+			}
+			tls["alpn"] = out
+		}
+		stream["tlsSettings"] = tls
+	}
+
+	switch network {
+	case "ws":
+		h := get("host")
+		if h == "" {
+			h = serverName
+		}
+		stream["wsSettings"] = map[string]any{
+			"path":    firstOr(get("path"), "/"),
+			"headers": map[string]any{"Host": h},
+		}
+	case "grpc":
+		stream["grpcSettings"] = map[string]any{"serviceName": get("serviceName")}
+	case "xhttp", "splithttp":
+		h := get("host")
+		if h == "" {
+			h = serverName
+		}
+		stream["network"] = "xhttp" // канонический вид для Xray 26
+		xhttp := map[string]any{
+			"path": firstOr(get("path"), "/"),
+			"host": h,
+			"mode": firstOr(get("mode"), "auto"),
+		}
+		if extra := get("extra"); extra != "" {
+			var v any
+			if json.Unmarshal([]byte(extra), &v) == nil {
+				xhttp["extra"] = v
+			}
+		}
+		stream["xhttpSettings"] = xhttp
+	}
+	return stream
+}
+
+// buildOutbound собирает vless-outbound из разобранных параметров.
+func buildOutbound(host, id string, get func(string) string, stream map[string]any, port int, tag string) model.Outbound {
+	return model.Outbound{
+		"tag":      tag,
+		"protocol": "vless",
+		"settings": map[string]any{
+			"vnext": []any{
+				map[string]any{
+					"address": host,
+					"port":    port,
+					"users": []any{
+						map[string]any{
+							"id":         id,
+							"encryption": "none",
+							"flow":       get("flow"),
+						},
+					},
+				},
+			},
+		},
+		"streamSettings": stream,
+	}
+}
+
+// firstOr возвращает value, если оно непустое, иначе fallback.
+func firstOr(value, fallback string) string {
+	if value == "" {
+		return fallback
+	}
+	return value
+}

@@ -13,17 +13,17 @@
 <canvas id="particles" aria-hidden="true"></canvas>
 
 <main>
-    <!-- ШАПКА: логотип, кнопка выхода, статус ядра -->
+    <!-- ШАПКА: логотип, версия, кнопка выхода, статус ядра -->
     <header>
         <div class="brand">
             <div class="mark">XK</div>
             <div>
-                <h1>XK <span>PROVIDER</span></h1>
+                <h1>XK <span>PROVIDER</span> <span class="ver" id="verBadge"></span></h1>
                 <div class="sub">subscription → config → xkeen</div>
             </div>
         </div>
         <div class="right">
-            <button class="sec sm" onclick="logout()">LOG OUT</button>
+            <button class="sec sm" id="logoutBtn">LOG OUT</button>
             <div class="status"><span id="dot" class="dot"></span><span id="statusText">OFFLINE</span></div>
         </div>
     </header>
@@ -33,16 +33,18 @@
         <label class="lbl">Source · subscription URL or vless:// link</label>
         <div class="row">
             <input id="source" placeholder="https://sub.example.com/sub/TOKEN  or  vless://..." autocomplete="off" spellcheck="false">
-            <button class="pri" onclick="setSource()">Load</button>
-            <button onclick="openSetup()">⚙ Path</button>
+            <button class="pri" id="loadBtn">Load</button>
+            <button id="pathBtn">⚙ Path</button>
         </div>
         <div class="tools">
-            <button onclick="refresh()" id="refreshBtn">⟳ Refresh</button>
-            <button onclick="best()">⚡ Best</button>
-            <label class="sw"><input type="checkbox" id="auto" onchange="setAuto()"><span>AUTO</span></label>
-            <input id="interval" class="iv" type="number" min="30" step="30" onchange="setAuto()"><span class="sub">sec</span>
-            <button class="sec" onclick="logs()">Logs</button>
-            <button class="danger" id="powerBtn" onclick="togglePower()">⏻ Disconnect</button>
+            <button id="refreshBtn">⟳ Refresh</button>
+            <button id="bestBtn">⚡ Best</button>
+            <label class="sw"><input type="checkbox" id="auto"><span>AUTO</span></label>
+            <input id="interval" class="iv" type="number" min="30" step="30"><span class="sub">sec</span>
+            <button class="sec" id="logsBtn">Logs</button>
+            <button class="sec" id="checksBtn">Checks</button>
+            <button class="sec" id="warmupsBtn">Warm-ups</button>
+            <button class="danger" id="powerBtn">⏻ Disconnect</button>
         </div>
     </section>
 
@@ -53,11 +55,14 @@
         <div class="stat"><div class="k">config</div><div class="v sm" id="stDir">—</div></div>
     </section>
 
+    <!-- ПРЕДУПРЕЖДЕНИЕ о версии Xray -->
+    <div class="xraywarn hidden" id="xrayWarn"></div>
+
     <!-- СПИСОК УЗЛОВ: поиск, сортировка, строки -->
     <section class="panel listp" id="listPanel">
         <div class="ltop">
-            <input id="q" class="search" placeholder="search by name or address" oninput="render()">
-            <select id="sort" class="sel" onchange="render()">
+            <input id="q" class="search" placeholder="search by name or address">
+            <select id="sort" class="sel">
                 <option value="ping">BY PING</option>
                 <option value="name">BY NAME</option>
             </select>
@@ -75,6 +80,18 @@
         <label class="lbl">Log</label>
         <div id="logView"></div>
     </section>
+
+    <!-- ЖУРНАЛ ПРОВЕРОК: жив/не жив + смена хоста -->
+    <section class="panel hidden" id="checksPanel">
+        <label class="lbl">Checks journal</label>
+        <div class="journal" id="checksView"></div>
+    </section>
+
+    <!-- ЖУРНАЛ ПРОГРЕВОВ -->
+    <section class="panel hidden" id="warmupsPanel">
+        <label class="lbl">Warm-up journal</label>
+        <div class="journal" id="warmupsView"></div>
+    </section>
 </main>
 
 <!-- ОВЕРЛЕЙ: путь к конфигам Xray -->
@@ -83,7 +100,7 @@
         <h2>Xray config directory</h2>
         <p>Set once — it is stored in config.json. Usually <code>/opt/etc/xray/configs</code>.</p>
         <input id="cfgPath" placeholder="/opt/etc/xray/configs" autocomplete="off" spellcheck="false">
-        <button class="pri" onclick="savePath()">Save path</button>
+        <button class="pri" id="savePathBtn">Save path</button>
     </div>
 </div>
 
@@ -97,18 +114,18 @@
         </div>
         <div class="pw">
             <input id="authPass" type="password" placeholder="password" autocomplete="current-password">
-            <button type="button" class="eye" onclick="togglePw('authPass', this)" title="Show password">👁</button>
+            <button type="button" class="eye" title="Show password">👁</button>
         </div>
         <div class="pw hidden" id="pw2">
             <input id="authPass2" type="password" placeholder="repeat password" autocomplete="new-password">
-            <button type="button" class="eye" onclick="togglePw('authPass2', this)" title="Show password">👁</button>
+            <button type="button" class="eye" title="Show password">👁</button>
         </div>
         <div class="err" id="authError"></div>
-        <button class="pri" onclick="submitAuth()" id="authBtn">SIGN IN</button>
+        <button class="pri" id="authBtn">SIGN IN</button>
     </div>
 </div>
 
 <div id="toasts"></div>
-<script src="../js/app.js"></script>
+<script type="module" src="../js/app.js"></script>
 </body>
 </html>
