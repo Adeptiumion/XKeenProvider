@@ -26,9 +26,21 @@ mkdir -p /opt/var/log /opt/var/run
 is_running() { [ -f "$PID" ] && kill -0 "$(cat "$PID")" 2>/dev/null; }
 
 # --- печать адреса панели ------------------------------------------------------
+# Приоритет: $XKPROVIDER_IP -> LAN-мост (br0/br-lan/eth0) -> любой приватный IPv4.
+# Первый не-loopback брать нельзя: туннели/veth/остатки статики дают мусорный адрес.
 print_url() {
-    IP=$(ip -4 addr 2>/dev/null | sed -n 's/.*inet \([0-9.]*\)\/.*/\1/p' \
-         | grep -v '^127\.' | head -1)
+    IP=${XKPROVIDER_IP:-}
+    if [ -z "$IP" ]; then
+        for IF in br0 br-lan eth0; do
+            IP=$(ip -4 addr show dev "$IF" 2>/dev/null \
+                 | sed -n 's/.*inet \([0-9.]*\)\/.*/\1/p' | head -1)
+            [ -n "$IP" ] && break
+        done
+    fi
+    if [ -z "$IP" ]; then
+        IP=$(ip -4 addr 2>/dev/null | sed -n 's/.*inet \([0-9.]*\)\/.*/\1/p' \
+             | grep -E '^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)' | head -1)
+    fi
     echo " XK Provider: http://${IP:-<router-ip>}:$PORT"
 }
 
