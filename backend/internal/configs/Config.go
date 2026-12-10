@@ -4,8 +4,8 @@ package configs
 
 // Значения по умолчанию для конфига приложения.
 const (
-	// DefaultAppVersion — версия приложения по умолчанию (1.26.6.27).
-	DefaultAppVersion = "1.26.6.27"
+	// DefaultAppVersion — версия приложения по умолчанию (2.26.6.27).
+	DefaultAppVersion = "2.26.6.27"
 	// DefaultInterval — период авто-подбора по умолчанию, сек.
 	DefaultInterval = 300
 	// MinInterval — нижняя граница периода авто-подбора, сек.
@@ -17,7 +17,7 @@ const (
 // Узлы не хранятся здесь целиком: сырые ссылки лежат в subscription.json,
 // а outbound'ы пересобираются на каждом refresh.
 type Config struct {
-	// Version — версия приложения (1.26.6.27).
+	// Version — версия приложения (2.26.6.27).
 	Version string `json:"version"`
 	// ConfigDir — каталог конфигов Xray (путь к 04_outbounds.json).
 	ConfigDir string `json:"config_dir"`

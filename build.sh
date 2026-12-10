@@ -6,7 +6,7 @@
 #   sh build.sh mipsle       # явно: mipsle | mips | arm | arm64
 #
 # Результат (каталог dist/):
-#   xkprovider-1.26.6.27   — бинарник бекенда
+#   xkprovider-2.26.6.27   — бинарник бекенда
 #   frontend/              — веб-интерфейс
 #   auto.sh                — установка/запуск на роутере
 # =============================================================================
@@ -16,7 +16,7 @@ ROOT="$(cd "$(dirname "$0")" && pwd)"
 DIST="$ROOT/dist"
 
 # Версия приложения (держи в синхроне с configs.DefaultAppVersion).
-VERSION="1.26.6.27"
+VERSION="2.26.6.27"
 BIN="xkprovider-${VERSION}"
 
 # --- архитектура: явный аргумент > uname -m > mipsle -------------------------
@@ -56,6 +56,9 @@ mkdir -p "$DIST"
 cp "$ROOT/backend/$BIN" "$DIST/$BIN"
 cp -r "$ROOT/frontend" "$DIST/frontend"
 cp "$ROOT/auto.sh" "$DIST/auto.sh"
+# busybox ash на роутере не понимает CRLF ("syntax error: unexpected word
+# (expecting \"do\")"): чистим переводы строк в дистрибутиве всегда.
+sed -i 's/\r$//' "$DIST/auto.sh"
 
 echo ""
 echo "Done: $DIST"

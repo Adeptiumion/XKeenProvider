@@ -1,0 +1,6 @@
+# Скрипты для роутера (busybox ash) требуют LF: с CRLF получаем
+# "syntax error: unexpected word (expecting \"do\")".
+*.sh       text eol=lf
+*.go       text eol=lf
+*.json     text eol=lf
+*.md       text eol=lf
